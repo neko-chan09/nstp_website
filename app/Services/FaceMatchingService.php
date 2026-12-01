@@ -1,0 +1,98 @@
+<?php
+// app/Services/FaceMatchingService.php
+
+namespace App\Services;
+
+use App\Models\FaceEmbedding;
+use App\Models\Student;
+use Illuminate\Support\Facades\Log;
+
+class FaceMatchingService
+{
+    public static function validVector(array $vector): bool
+    {
+        if (count($vector) !== (int) config('face.embedding_size', 192)) return false;
+        $norm = 0.0;
+        foreach ($vector as $value) {
+            if (!is_numeric($value) || !is_finite((float) $value)) return false;
+            $norm += (float) $value * (float) $value;
+        }
+        return is_finite($norm) && $norm > 0;
+    }
+    /**
+     * L2-normalize an embedding vector.
+     */
+    public function l2Normalize(array $vec): array
+    {
+        $sumSq = 0.0;
+        foreach ($vec as $v) {
+            $sumSq += $v * $v;
+        }
+
+        if (!is_finite($sumSq) || $sumSq <= 0) {
+            throw new \RuntimeException('l2Normalize: degenerate vector');
+        }
+
+        $norm = sqrt($sumSq);
+        $out = [];
+        foreach ($vec as $v) {
+            $out[] = $v / $norm;
+        }
+        return $out;
+    }
+
+    /**
+     * Cosine similarity between two L2-normalized vectors
+     * (equivalent to dot product when both are unit vectors).
+     */
+    public function cosineSimilarity(array $a, array $b): float
+    {
+        $len = count($a);
+        if ($len === 0 || $len !== count($b)) return -1.0;
+
+        $sum = 0.0;
+        for ($i = 0; $i < $len; $i++) {
+            $sum += $a[$i] * $b[$i];
+        }
+        return $sum;
+    }
+
+    /**
+     * Compare a live embedding against a student's stored pose embeddings.
+     *
+     * @return array{
+     *   matched: bool,
+     *   similarity: float,
+     *   threshold: float,
+     *   pose: string|null,
+     *   best_pose: string|null
+     * }
+     */
+    public function matchForStudent(Student $student, array $liveEmbedding, string $pipelineVersion = 'legacy'): array
+    {
+        if (!self::validVector($liveEmbedding)) throw new \InvalidArgumentException('Invalid live face embedding.');
+        $threshold = (float) config('face.attendance_match_threshold', .75);
+        if (!is_finite($threshold) || $threshold < .75 || $threshold > 1) throw new \RuntimeException('Attendance face threshold must be between 0.75 and 1. Calibrate before changing it.');
+        $stored = FaceEmbedding::where('student_id', $student->id)->get();
+        if($pipelineVersion !== 'aligned-v2' || $stored->contains(fn($row)=>($row->pipeline_version??'legacy')!=='aligned-v2')) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['match'=>false,'code'=>'FACE_PIPELINE_REVIEW_REQUIRED','message'=>'Update the app and ask the office to review your face registration before taking attendance.'],409));
+        }
+        $poses=[];
+        foreach($stored as $row) {
+            if(isset($poses[$row->pose]) || !is_array($row->embedding) || !self::validVector($row->embedding)) return $this->decision([], $threshold);
+            $poses[$row->pose]=$row->embedding;
+        }
+        if(count($poses)!==3 || array_diff(['front','left','right'],array_keys($poses))) return $this->decision([], $threshold);
+        $live=$this->l2Normalize($liveEmbedding);$scores=[];
+        foreach(['front','left','right'] as $pose)$scores[$pose]=$this->cosineSimilarity($live,$this->l2Normalize($poses[$pose]));
+        $result=$this->decision($scores,$threshold);
+        Log::info('face.attendance_decision',['student_id'=>$student->id,'pipeline_version'=>$pipelineVersion,'scores'=>array_map(fn($v)=>round($v,4),$scores),'similarity'=>$result['similarity'],'threshold'=>$threshold,'matched'=>$result['matched']]);
+        return $result;
+    }
+    /** A frontal probe must match front AND at least one independent side reference. */
+    private function decision(array $scores,float $threshold):array {
+        $values=array_values($scores);sort($values,SORT_NUMERIC);$median=count($values)===3?$values[1]:-1.0;
+        $matched=count($values)===3 && is_finite($median) && ($scores['front']??-1)>=$threshold && $median>=$threshold;
+        return ['matched'=>$matched,'similarity'=>$median,'threshold'=>$threshold,'pose'=>count($values)===3?'front':null,'best_pose'=>count($values)===3?'front':null];
+    }
+}
