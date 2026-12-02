@@ -88,7 +88,7 @@ class SisClassSync
                 'sis_class_id' => $class['id'],
                 'teacher_id' => $teacher->id,
                 'name' => trim("Section {$letter}" . ($schoolYear ? " - {$schoolYear}" : '')),
-                'description' => trim(($class['title'] ?? 'NSTP') . ($class['semester'] ?? null ? " · {$class['semester']} semester" : '') . ' (from SIS-OCC)'),
+                'description' => trim('NSTP' . ($component ? ' – ' . strtoupper($component) : '') . ($class['semester'] ?? null ? " · {$class['semester']} semester" : '') . ' (from SIS-OCC)'),
                 'component_type' => $component ?? 'all',
                 'school_year' => $schoolYear,
                 'status' => 'active',

@@ -4,7 +4,7 @@ import ClassRecord from "../shared/ClassRecord";
 
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { facultyApi } from "../../services/api";
 import RefreshButton from "../components/common/RefreshButton";
 import LocationPicker from "../components/common/LocationPicker";
@@ -67,10 +67,28 @@ const FacultyClassDetail: React.FC = () => {
     const navigate = useNavigate();
     const printRef = useRef<HTMLDivElement>(null);
 
-    const [showStudents, setShowStudents] = useState(true);
     const [students, setStudents] = useState<any[]>([]);
     const [selectedSession, setSelectedSession] = useState<any>(null);
-    const [showSessionLogsModal, setShowSessionLogsModal] = useState(false);
+
+    // Tabs: Attendance (default) and Sessions; ?tab=sessions opens Sessions.
+    const [tab, setTab] = useState<"attendance" | "sessions">(() =>
+        new URLSearchParams(window.location.search).get("tab") === "sessions" ? "sessions" : "attendance",
+    );
+    const selectTab = (next: "attendance" | "sessions") => {
+        setTab(next);
+        const url = new URL(window.location.href);
+        if (next === "sessions") url.searchParams.set("tab", "sessions");
+        else url.searchParams.delete("tab");
+        window.history.replaceState(null, "", url);
+    };
+    const [showNewSession, setShowNewSession] = useState(false);
+    // A session opened from the Sessions tab (or just created), shown in Attendance.
+    const [focus, setFocus] = useState<{ id: number; key: number } | null>(null);
+    const openSession = (sessionId: number) => {
+        setFocus({ id: sessionId, key: Date.now() });
+        selectTab("attendance");
+    };
+    const queryClient = useQueryClient();
 
     // Pagination state
     const [studentsPage, setStudentsPage] = useState(1);
@@ -130,6 +148,16 @@ const FacultyClassDetail: React.FC = () => {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [sessionError,setSessionError] = useState("");
     const [isGettingLocation, setIsGettingLocation] = useState(false);
+
+    // Esc closes the New session form (not while it's saving).
+    useEffect(() => {
+        if (!showNewSession) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && !isSubmitting) setShowNewSession(false);
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [showNewSession, isSubmitting]);
 
     const [sessionFormData, setSessionFormData] = useState<AttendanceFormData>({
         component: classData?.component_type || "",
@@ -214,9 +242,14 @@ const FacultyClassDetail: React.FC = () => {
         setIsSubmitting(true);
         try {
             const payload = { class_id: parseInt(id!), ...sessionFormData, scheduled_start: starts, scheduled_end: ends };
-            await createMut.mutateAsync(payload);
-            toast.success("Attendance session scheduled successfully!");
+            const created: any = await createMut.mutateAsync(payload);
+            toast.success("Attendance session scheduled.");
+            setShowNewSession(false);
             refetchSessions();
+            void queryClient.invalidateQueries({ queryKey: ["class-record"] });
+            const newId = created?.id ?? created?.data?.id;
+            if (newId) openSession(Number(newId));
+            else selectTab("attendance");
         } catch (err: any) {
             const message = err.message || "Failed to schedule attendance session";
             setSessionError(message);
@@ -224,11 +257,6 @@ const FacultyClassDetail: React.FC = () => {
         } finally {
             setIsSubmitting(false);
         }
-    };
-
-    const handleViewSessionLogs = (session: any) => {
-        setSelectedSession(session);
-        setShowSessionLogsModal(true);
     };
 
     const getComponentLabel = (type: string) => {
@@ -384,122 +412,103 @@ const FacultyClassDetail: React.FC = () => {
 
     return (
         <div className="space-y-5">
-            {/* HEADER */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 no-print">
-                <div className="flex items-center gap-3">
+            {/* HEADER: the class at a glance, and what you can do */}
+            <div className="flex flex-col lg:flex-row justify-between items-start gap-3 no-print">
+                <div className="flex items-start gap-3 min-w-0">
                     <button
-                        className="btn btn-secondary btn-sm"
+                        className="btn btn-secondary btn-sm mt-1"
                         onClick={() => navigate("/faculty/classes")}
                     >
                         <i className="fas fa-arrow-left" /> Back
                     </button>
-                    <div>
+                    <div className="min-w-0">
                         <h2 className="text-2xl font-bold text-navy-900">
                             {classData.name}
                         </h2>
-                        <p className="text-sm text-slate-500">
-                            {classData.description || "No description"}
-                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
+                            <span className={`badge ${getComponentColor(classData.component_type)}`}>
+                                {getComponentLabel(classData.component_type)}
+                            </span>
+                            <span>
+                                <i className="fas fa-users text-slate-400 mr-1" aria-hidden="true" />
+                                {studentCount} students
+                            </span>
+                            {classData.class_code && (
+                                <span className="font-mono text-gold-700">{classData.class_code}</span>
+                            )}
+                            <span className={`badge ${getStatusBadge(classData.status)}`}>
+                                {classData.status === "active" ? "Active" : "Archived"}
+                            </span>
+                        </div>
+                        {classData.description && (
+                            <p className="mt-1 text-xs text-slate-500">{classData.description}</p>
+                        )}
                     </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
-  <button
-    className="btn btn-success btn-sm inline-flex items-center gap-1.5"
-    onClick={() =>
-      navigate(`/faculty/classes/${classData.id}/materials`)
-    }
-    title="View and manage learning materials for this class"
-  >
-    <i className="fas fa-folder-open" />
-    <span>Materials</span>
-  </button>
-  <button
-    className="btn btn-primary btn-sm inline-flex items-center gap-1.5"
-    onClick={handlePrint}
-  >
-    <i className="fas fa-print" />
-    <span>Print Class List</span>
-  </button>
-  <RefreshButton
-    onRefresh={() => {
-      refetch();
-      refetchStudents();
-      refetchSessions();
-    }}
-    isLoading={isRefreshing}
-    label=""
-    className="btn-sm"
-  />
-</div>
-            </div>
-
-            {/* INFO CARDS */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 no-print">
-                <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                    <span className="block text-xs text-slate-500">Status</span>
-                    <span
-                        className={`badge ${getStatusBadge(classData.status)} mt-1`}
+                    <button
+                        className="btn btn-primary btn-sm inline-flex items-center gap-1.5"
+                        onClick={() => setShowNewSession(true)}
                     >
-                        {classData.status.toUpperCase()}
-                    </span>
-                </div>
-                <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                    <span className="block text-xs text-slate-500">
-                        Component
-                    </span>
-                    <span
-                        className={`badge ${getComponentColor(classData.component_type)} mt-1`}
+                        <i className="fas fa-plus" />
+                        <span>New session</span>
+                    </button>
+                    <button
+                        className="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
+                        onClick={() => navigate(`/faculty/classes/${classData.id}/materials`)}
+                        title="View and manage learning materials for this class"
                     >
-                        {getComponentLabel(classData.component_type)}
-                    </span>
-                </div>
-                <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                    <span className="block text-xs text-slate-500">
-                        Students
-                    </span>
-                    <span className="text-2xl font-bold text-navy-900">
-                        {studentCount}
-                    </span>
-                </div>
-                <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                    <span className="block text-xs text-slate-500">
-                        Class Code
-                    </span>
-                    <span className="text-lg font-mono font-bold text-gold-600">
-                        {classData.class_code || "—"}
-                    </span>
+                        <i className="fas fa-folder-open" />
+                        <span>Materials</span>
+                    </button>
+                    <button
+                        className="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
+                        onClick={handlePrint}
+                    >
+                        <i className="fas fa-print" />
+                        <span>Print class list</span>
+                    </button>
+                    <RefreshButton
+                        onRefresh={() => {
+                            refetch();
+                            refetchStudents();
+                            refetchSessions();
+                            void queryClient.invalidateQueries({ queryKey: ["class-record"] });
+                        }}
+                        isLoading={isRefreshing}
+                        label=""
+                        className="btn-sm"
+                    />
                 </div>
             </div>
 
-            {/* INSTRUCTOR */}
-            <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 no-print">
-                <h4 className="font-semibold text-navy-900 mb-2">
-                    <i className="fas fa-user-tie text-gold-500 mr-2" />
-                    Instructor
-                </h4>
-                {teacherName ? (
-                    <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-navy-100 flex items-center justify-center text-navy-600 font-bold">
-                            {teacherName.charAt(0)}
-                        </div>
-                        <div>
-                            <p className="font-medium text-navy-900">
-                                {teacherName}
-                            </p>
-                            {teacherEmail && (
-                                <p className="text-sm text-slate-500">
-                                    {teacherEmail}
-                                </p>
+            {/* TABS: Attendance (taking and correcting it) and Sessions (scheduling) */}
+            <div className="border-b border-slate-200 no-print" role="tablist" aria-label="Class sections">
+                <div className="flex gap-6">
+                    {([
+                        ["attendance", "Attendance", "fa-user-check"],
+                        ["sessions", `Sessions (${attendanceSessions.length})`, "fa-calendar-check"],
+                    ] as const).map(([key, label, icon]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            role="tab"
+                            aria-selected={tab === key}
+                            onClick={() => selectTab(key)}
+                            className={`relative pb-3 pt-1 text-sm font-medium inline-flex items-center gap-2 ${
+                                tab === key ? "text-navy-900" : "text-slate-500 hover:text-navy-700"
+                            }`}
+                        >
+                            <i className={`fas ${icon} text-xs`} aria-hidden="true" />
+                            {label}
+                            {tab === key && (
+                                <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-gold-500 rounded-full" />
                             )}
-                        </div>
-                    </div>
-                ) : (
-                    <p className="text-sm text-amber-600">
-                        <i className="fas fa-exclamation-triangle mr-1" /> No
-                        instructor assigned
-                    </p>
-                )}
+                        </button>
+                    ))}
+                </div>
             </div>
+
 
             {/* ============================================================ */}
             {/* PRINT DOCUMENT (hidden on screen) */}
@@ -887,157 +896,19 @@ const FacultyClassDetail: React.FC = () => {
                 </div>
             </div>
 
-            {/* ============================================================ */}
-            {/* STUDENTS LIST (on-screen, with pagination) */}
-            {/* ============================================================ */}
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap justify-between items-center gap-3">
-                    <h4 className="font-semibold text-navy-900">
-                        <i className="fas fa-users text-gold-500 mr-2" />
-                        Students ({studentList.length})
-                    </h4>
-                    <div className="flex items-center gap-3">
-                        {showStudents && studentList.length > 0 && (
-                            <select
-                                className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white text-sm"
-                                value={studentsPerPage}
-                                onChange={(e) =>
-                                    setStudentsPerPage(Number(e.target.value))
-                                }
-                            >
-                                <option value={10}>10 per page</option>
-                                <option value={25}>25 per page</option>
-                                <option value={50}>50 per page</option>
-                                <option value={100}>100 per page</option>
-                            </select>
-                        )}
-                        <button
-                            className="text-sm text-slate-500 hover:text-navy-600"
-                            onClick={() => setShowStudents(!showStudents)}
-                        >
-                            {showStudents ? "Hide" : "Show"} List
-                        </button>
-                    </div>
-                </div>
-                {showStudents && (
-                    <>
-                        <div className="overflow-x-auto">
-                            {studentList.length === 0 ? (
-                                <div className="text-center py-8 text-slate-500">
-                                    No students enrolled yet
-                                </div>
-                            ) : (
-                                <table className="data-table w-full">
-                                    <thead>
-                                        <tr>
-                                            <th>#</th>
-                                            <th>Student</th>
-                                            <th>Student ID</th>
-                                            <th>Course</th>
-                                            <th>Year</th>
-                                            <th>Section</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {studentsPagination.data.map(
-                                            (student, index) => (
-                                                <tr
-                                                    key={student.id || index}
-                                                    className="hover:bg-slate-50"
-                                                >
-                                                    <td className="text-center">
-                                                        {studentsPagination.from +
-                                                            index}
-                                                    </td>
-                                                    <td>
-                                                        {
-                                                            student.user
-                                                                ?.first_name
-                                                        }{" "}
-                                                        {
-                                                            student.user
-                                                                ?.last_name
-                                                        }
-                                                    </td>
-                                                    <td className="font-bold">
-                                                        {student.student_id ||
-                                                            "N/A"}
-                                                    </td>
-                                                    <td>
-                                                        {student.course || "-"}
-                                                    </td>
-                                                    <td className="text-center">
-                                                        {student.year_level ||
-                                                            "-"}
-                                                    </td>
-                                                    <td className="text-center">
-                                                        {student.section || "-"}
-                                                    </td>
-                                                </tr>
-                                            ),
-                                        )}
-                                    </tbody>
-                                </table>
-                            )}
-                        </div>
+            {/* ATTENDANCE TAB: pick a session, then the roster with manual attendance */}
+            {tab === "attendance" && (
+                <ClassRecord
+                    classId={Number(id)}
+                    embedded
+                    focusSessionId={focus?.id ?? null}
+                    focusKey={focus?.key ?? 0}
+                />
+            )}
 
-                        {studentList.length > 0 &&
-                            studentsPagination.total > 0 && (
-                                <div className="flex flex-col sm:flex-row justify-between items-center gap-3 px-4 py-3 border-t border-slate-200 bg-slate-50">
-                                    <span className="text-sm text-slate-500">
-                                        Showing {studentsPagination.from} –{" "}
-                                        {studentsPagination.to} of{" "}
-                                        {studentsPagination.total} students
-                                    </span>
-                                    <div className="flex items-center gap-2">
-                                        <button
-                                            className="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
-                                            onClick={() =>
-                                                goToStudentsPage(
-                                                    studentsPagination.currentPage -
-                                                        1,
-                                                )
-                                            }
-                                            disabled={
-                                                studentsPagination.currentPage <=
-                                                1
-                                            }
-                                        >
-                                            <i className="fas fa-chevron-left" />
-                                            <span>Previous</span>
-                                        </button>
-                                        <span className="text-sm font-medium text-navy-900 px-3">
-                                            Page{" "}
-                                            {studentsPagination.currentPage} of{" "}
-                                            {studentsPagination.lastPage}
-                                        </span>
-                                        <button
-                                            className="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
-                                            onClick={() =>
-                                                goToStudentsPage(
-                                                    studentsPagination.currentPage +
-                                                        1,
-                                                )
-                                            }
-                                            disabled={
-                                                studentsPagination.currentPage >=
-                                                studentsPagination.lastPage
-                                            }
-                                        >
-                                            <span>Next</span>
-                                            <i className="fas fa-chevron-right" />
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
-                    </>
-                )}
-            </div>
-
-            {/* ============================================================ */}
-            {/* ATTENDANCE SESSIONS (with pagination) */}
-            {/* ============================================================ */}
-            <div className="mt-5 space-y-4">
+            {/* SESSIONS TAB */}
+            {tab === "sessions" && (
+            <div className="space-y-4">
                 <div className="flex flex-wrap justify-between items-center gap-3">
                     <h3 className="font-semibold text-navy-900">
                         <i className="fas fa-calendar-check text-gold-500 mr-2" />
@@ -1060,14 +931,10 @@ const FacultyClassDetail: React.FC = () => {
                         )}
                         <button
                             className="btn btn-primary btn-sm inline-flex items-center gap-1.5"
-                            onClick={() =>
-                                navigate(
-                                    `/faculty/attendance/create?class_id=${classData.id}`,
-                                )
-                            }
+                            onClick={() => setShowNewSession(true)}
                         >
                             <i className="fas fa-plus" />
-                            <span>New Session</span>
+                            <span>New session</span>
                         </button>
                     </div>
                 </div>
@@ -1155,15 +1022,13 @@ const FacultyClassDetail: React.FC = () => {
                                                 </td>
                                                 <td className="text-center">
                                                     <button
-                                                        className="btn btn-sm btn-info inline-flex items-center gap-1.5"
+                                                        className="btn btn-sm btn-secondary inline-flex items-center gap-1.5"
                                                         onClick={() =>
-                                                            handleViewSessionLogs(
-                                                                session,
-                                                            )
+                                                            openSession(session.id)
                                                         }
                                                     >
-                                                        <i className="fas fa-eye" />
-                                                        <span>View Logs</span>
+                                                        <span>Open</span>
+                                                        <i className="fas fa-arrow-right" />
                                                     </button>
                                                 </td>
                                             </tr>
@@ -1225,13 +1090,31 @@ const FacultyClassDetail: React.FC = () => {
                         <i className="fas fa-calendar-times text-3xl text-slate-300 block mb-2" />
                         <p>No attendance sessions scheduled yet</p>
                         <p className="text-sm text-slate-400 mt-1">
-                            Click "New Session" to create one
+                            Use “New session” to schedule one
                         </p>
                     </div>
                 )}
 
-                {/* SCHEDULE FORM */}
-                <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+            </div>
+            )}
+
+            {/* NEW SESSION (modal) */}
+            {showNewSession && (
+                <div
+                    className="modal-overlay p-4"
+                    onMouseDown={(e) => e.target === e.currentTarget && !isSubmitting && setShowNewSession(false)}
+                >
+                    <section role="dialog" aria-modal="true" aria-label="Schedule attendance session" className="modal relative">
+                        <button
+                            type="button"
+                            className="modal-close absolute right-4 top-2 z-10"
+                            aria-label="Close"
+                            onClick={() => setShowNewSession(false)}
+                            disabled={isSubmitting}
+                        >
+                            ×
+                        </button>
+                <div className="p-6">
                     <div className="flex items-start gap-3 mb-4">
                         <div className="w-10 h-10 rounded-lg bg-gold-100 flex items-center justify-center text-gold-600 flex-shrink-0">
                             <i className="fas fa-calendar-plus text-lg" />
@@ -1485,153 +1368,7 @@ const FacultyClassDetail: React.FC = () => {
                         </div>
                     </form>
                 </div>
-            </div>
-
-            {/* SESSION LOGS MODAL */}
-            <ClassRecord classId={Number(id)}/>
-            {showSessionLogsModal && selectedSession && (
-                <div
-                    className="modal-overlay"
-                    onClick={() => setShowSessionLogsModal(false)}
-                >
-                    <div
-                        className="modal max-w-4xl flex flex-col max-h-[90vh]"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="modal-header border-b border-slate-200 bg-white">
-                            <div className="flex-1 min-w-0">
-                                <h3 className="text-lg font-semibold text-navy-900">
-                                    Session Attendance Logs
-                                </h3>
-                                <div className="flex flex-wrap gap-2 mt-1 text-sm text-slate-500 items-center">
-                                    <span className="font-mono font-bold text-navy-900">
-                                        Session #{selectedSession.id}
-                                    </span>
-                                    {selectedSession.scheduled_start && (
-                                        <>
-                                            <span className="text-slate-300">
-                                                •
-                                            </span>
-                                            <span>
-                                                {new Date(
-                                                    selectedSession.scheduled_start,
-                                                ).toLocaleString()}
-                                            </span>
-                                        </>
-                                    )}
-                                    <span className="text-slate-300">•</span>
-                                    <span
-                                        className={`badge ${
-                                            selectedSession.status === "active"
-                                                ? "badge-success"
-                                                : "badge-secondary"
-                                        }`}
-                                    >
-                                        {selectedSession.status === "closed" ? "INACTIVE" : selectedSession.status?.toUpperCase()}
-                                    </span>
-                                </div>
-                            </div>
-                            <button
-                                className="modal-close"
-                                onClick={() => setShowSessionLogsModal(false)}
-                            >
-                                ×
-                            </button>
-                        </div>
-
-                        <div className="modal-body flex-1 overflow-y-auto">
-                            {selectedSession.logs &&
-                            selectedSession.logs.length > 0 ? (
-                                <div className="overflow-x-auto rounded-lg border border-slate-200">
-                                    <table className="data-table w-full">
-                                        <thead>
-                                            <tr>
-                                                <th>Student</th>
-                                                <th>Student ID</th>
-                                                <th>Check-in Time</th>
-                                                <th>Status</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {selectedSession.logs.map(
-                                                (log: any) => (
-                                                    <tr
-                                                        key={log.id}
-                                                        className="hover:bg-slate-50"
-                                                    >
-                                                        <td>
-                                                            {
-                                                                log.student
-                                                                    ?.user
-                                                                    ?.first_name
-                                                            }{" "}
-                                                            {
-                                                                log.student
-                                                                    ?.user
-                                                                    ?.last_name
-                                                            }
-                                                        </td>
-                                                        <td className="font-bold">
-                                                            {
-                                                                log.student
-                                                                    ?.student_id
-                                                            }
-                                                        </td>
-                                                        <td>
-                                                            {log.check_in_at
-                                                                ? new Date(
-                                                                      log.check_in_at,
-                                                                  ).toLocaleString()
-                                                                : "N/A"}
-                                                        </td>
-                                                        <td>
-                                                            <span
-                                                                className={`badge ${
-                                                                    log.status ===
-                                                                    "present"
-                                                                        ? "badge-success"
-                                                                        : log.status ===
-                                                                            "late"
-                                                                          ? "badge-warning"
-                                                                          : "badge-danger"
-                                                                }`}
-                                                            >
-                                                                {log.status?.toUpperCase()}
-                                                            </span>
-                                                        </td>
-                                                    </tr>
-                                                ),
-                                            )}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            ) : (
-                                <div className="text-center py-10 text-slate-500">
-                                    <i className="fas fa-user-check text-3xl text-slate-300 block mb-2" />
-                                    <p>
-                                        No students have checked in for this
-                                        session yet
-                                    </p>
-                                </div>
-                            )}
-                        </div>
-
-                        <div className="modal-footer border-t border-slate-200 bg-white">
-                            <span className="text-sm text-slate-500 mr-auto">
-                                Total: {selectedSession.logs?.length || 0}{" "}
-                                check-in
-                                {(selectedSession.logs?.length || 0) !== 1
-                                    ? "s"
-                                    : ""}
-                            </span>
-                            <button
-                                className="btn btn-secondary"
-                                onClick={() => setShowSessionLogsModal(false)}
-                            >
-                                Close
-                            </button>
-                        </div>
-                    </div>
+                    </section>
                 </div>
             )}
         </div>

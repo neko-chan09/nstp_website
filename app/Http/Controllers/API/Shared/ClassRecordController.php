@@ -10,7 +10,12 @@ class ClassRecordController extends Controller {
     public function show(Request $request,int $id) {
         $class=app(AttendanceAccess::class)->class($request->user(),$id,true);
         $students=$class->students()->with('user')->when($request->filled('course'),fn($q)=>$q->where('students.course',$request->course))->when($request->filled('section'),fn($q)=>$q->where('students.section',$request->section))->orderBy('course')->orderBy('section')->get();
-        $sessions=AttendanceSession::where('class_id',$id)->with(['logs.student.user'])->latest('id')->paginate(30,['*'],'session_page');
+        // ?session_id= opens the page of sessions that holds that one (newest first, 30 a page).
+        $page=null;
+        if($request->filled('session_id')&&AttendanceSession::where('class_id',$id)->whereKey((int)$request->session_id)->exists()){
+            $page=(int)ceil(AttendanceSession::where('class_id',$id)->where('id','>=',(int)$request->session_id)->count()/30);
+        }
+        $sessions=AttendanceSession::where('class_id',$id)->with(['logs.student.user'])->latest('id')->paginate(30,['*'],'session_page',$page);
         return response()->json(['data'=>['class'=>$class->only(['id','name','school_year','component_type']),'students'=>$students,'sessions'=>$sessions->items(),'session_meta'=>['current_page'=>$sessions->currentPage(),'last_page'=>$sessions->lastPage()]]]);
     }
     public function mine(Request $request) {
