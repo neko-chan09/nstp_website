@@ -5,7 +5,7 @@ use App\Services\FaceMatchingService;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 class AttendanceFaceIdentityTest extends ProjectReviewRegressionTest {
- protected function setUp():void{parent::setUp();(require database_path('migrations/2026_11_27_000001_version_face_capture_pipeline.php'))->up();config(['face.attendance_match_threshold'=>.75]);}
+ protected function setUp():void{parent::setUp();(require database_path('migrations/2026_11_27_000001_version_face_capture_pipeline.php'))->up();(require database_path('migrations/2026_12_02_000002_add_face_registration_reviews.php'))->up();config(['face.attendance_match_threshold'=>.75]);}
  private function personFace():Student{$u=User::create(['first_name'=>'Face','last_name'=>'Fixture','email'=>uniqid().'@example.test','password'=>'fixture-password','role'=>'student','is_active'=>true]);return Student::create(['user_id'=>$u->id,'student_id'=>uniqid('S')]);}
  private function vector(int $index=0,float $score=1):array{$v=array_fill(0,192,0.0);$v[$index]=$score;if($score<1)$v[191]=sqrt(1-$score*$score);return $v;}
  private function references(Student $s,?array $poses=null):void{foreach($poses??['front'=>$this->vector(),'left'=>$this->vector(),'right'=>$this->vector()] as $pose=>$v)FaceEmbedding::create(['student_id'=>$s->id,'pose'=>$pose,'embedding'=>$v,'pipeline_version'=>'aligned-v3','confidence'=>1]);}

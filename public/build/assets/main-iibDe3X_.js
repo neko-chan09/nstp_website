@@ -10605,6 +10605,1502 @@ function useMutation(options, queryClient2) {
     mutateAsync: result.mutate
   };
 }
+var reactDomExports = requireReactDom();
+function _extends$2() {
+  return _extends$2 = Object.assign ? Object.assign.bind() : function(n2) {
+    for (var e2 = 1; e2 < arguments.length; e2++) {
+      var t2 = arguments[e2];
+      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
+    }
+    return n2;
+  }, _extends$2.apply(null, arguments);
+}
+var Action;
+(function(Action2) {
+  Action2["Pop"] = "POP";
+  Action2["Push"] = "PUSH";
+  Action2["Replace"] = "REPLACE";
+})(Action || (Action = {}));
+const PopStateEventType = "popstate";
+function createBrowserHistory(options) {
+  if (options === void 0) {
+    options = {};
+  }
+  function createBrowserLocation(window2, globalHistory) {
+    let {
+      pathname,
+      search,
+      hash
+    } = window2.location;
+    return createLocation(
+      "",
+      {
+        pathname,
+        search,
+        hash
+      },
+      // state defaults to `null` because `window.history.state` does
+      globalHistory.state && globalHistory.state.usr || null,
+      globalHistory.state && globalHistory.state.key || "default"
+    );
+  }
+  function createBrowserHref(window2, to) {
+    return typeof to === "string" ? to : createPath(to);
+  }
+  return getUrlBasedHistory(createBrowserLocation, createBrowserHref, null, options);
+}
+function invariant(value, message) {
+  if (value === false || value === null || typeof value === "undefined") {
+    throw new Error(message);
+  }
+}
+function warning(cond, message) {
+  if (!cond) {
+    if (typeof console !== "undefined") console.warn(message);
+    try {
+      throw new Error(message);
+    } catch (e2) {
+    }
+  }
+}
+function createKey() {
+  return Math.random().toString(36).substr(2, 8);
+}
+function getHistoryState(location, index) {
+  return {
+    usr: location.state,
+    key: location.key,
+    idx: index
+  };
+}
+function createLocation(current, to, state, key) {
+  if (state === void 0) {
+    state = null;
+  }
+  let location = _extends$2({
+    pathname: typeof current === "string" ? current : current.pathname,
+    search: "",
+    hash: ""
+  }, typeof to === "string" ? parsePath(to) : to, {
+    state,
+    // TODO: This could be cleaned up.  push/replace should probably just take
+    // full Locations now and avoid the need to run through this flow at all
+    // But that's a pretty big refactor to the current test suite so going to
+    // keep as is for the time being and just let any incoming keys take precedence
+    key: to && to.key || key || createKey()
+  });
+  return location;
+}
+function createPath(_ref) {
+  let {
+    pathname = "/",
+    search = "",
+    hash = ""
+  } = _ref;
+  if (search && search !== "?") pathname += search.charAt(0) === "?" ? search : "?" + search;
+  if (hash && hash !== "#") pathname += hash.charAt(0) === "#" ? hash : "#" + hash;
+  return pathname;
+}
+function parsePath(path) {
+  let parsedPath = {};
+  if (path) {
+    let hashIndex = path.indexOf("#");
+    if (hashIndex >= 0) {
+      parsedPath.hash = path.substr(hashIndex);
+      path = path.substr(0, hashIndex);
+    }
+    let searchIndex = path.indexOf("?");
+    if (searchIndex >= 0) {
+      parsedPath.search = path.substr(searchIndex);
+      path = path.substr(0, searchIndex);
+    }
+    if (path) {
+      parsedPath.pathname = path;
+    }
+  }
+  return parsedPath;
+}
+function getUrlBasedHistory(getLocation, createHref, validateLocation, options) {
+  if (options === void 0) {
+    options = {};
+  }
+  let {
+    window: window2 = document.defaultView,
+    v5Compat = false
+  } = options;
+  let globalHistory = window2.history;
+  let action = Action.Pop;
+  let listener = null;
+  let index = getIndex();
+  if (index == null) {
+    index = 0;
+    globalHistory.replaceState(_extends$2({}, globalHistory.state, {
+      idx: index
+    }), "");
+  }
+  function getIndex() {
+    let state = globalHistory.state || {
+      idx: null
+    };
+    return state.idx;
+  }
+  function handlePop() {
+    action = Action.Pop;
+    let nextIndex = getIndex();
+    let delta = nextIndex == null ? null : nextIndex - index;
+    index = nextIndex;
+    if (listener) {
+      listener({
+        action,
+        location: history.location,
+        delta
+      });
+    }
+  }
+  function push(to, state) {
+    action = Action.Push;
+    let location = createLocation(history.location, to, state);
+    index = getIndex() + 1;
+    let historyState = getHistoryState(location, index);
+    let url = history.createHref(location);
+    try {
+      globalHistory.pushState(historyState, "", url);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "DataCloneError") {
+        throw error;
+      }
+      window2.location.assign(url);
+    }
+    if (v5Compat && listener) {
+      listener({
+        action,
+        location: history.location,
+        delta: 1
+      });
+    }
+  }
+  function replace(to, state) {
+    action = Action.Replace;
+    let location = createLocation(history.location, to, state);
+    index = getIndex();
+    let historyState = getHistoryState(location, index);
+    let url = history.createHref(location);
+    globalHistory.replaceState(historyState, "", url);
+    if (v5Compat && listener) {
+      listener({
+        action,
+        location: history.location,
+        delta: 0
+      });
+    }
+  }
+  function createURL(to) {
+    let base = window2.location.origin !== "null" ? window2.location.origin : window2.location.href;
+    let href = typeof to === "string" ? to : createPath(to);
+    href = href.replace(/ $/, "%20");
+    invariant(base, "No window.location.(origin|href) available to create URL for href: " + href);
+    return new URL(href, base);
+  }
+  let history = {
+    get action() {
+      return action;
+    },
+    get location() {
+      return getLocation(window2, globalHistory);
+    },
+    listen(fn) {
+      if (listener) {
+        throw new Error("A history only accepts one active listener");
+      }
+      window2.addEventListener(PopStateEventType, handlePop);
+      listener = fn;
+      return () => {
+        window2.removeEventListener(PopStateEventType, handlePop);
+        listener = null;
+      };
+    },
+    createHref(to) {
+      return createHref(window2, to);
+    },
+    createURL,
+    encodeLocation(to) {
+      let url = createURL(to);
+      return {
+        pathname: url.pathname,
+        search: url.search,
+        hash: url.hash
+      };
+    },
+    push,
+    replace,
+    go(n2) {
+      return globalHistory.go(n2);
+    }
+  };
+  return history;
+}
+var ResultType;
+(function(ResultType2) {
+  ResultType2["data"] = "data";
+  ResultType2["deferred"] = "deferred";
+  ResultType2["redirect"] = "redirect";
+  ResultType2["error"] = "error";
+})(ResultType || (ResultType = {}));
+function matchRoutes(routes, locationArg, basename) {
+  if (basename === void 0) {
+    basename = "/";
+  }
+  return matchRoutesImpl(routes, locationArg, basename);
+}
+function matchRoutesImpl(routes, locationArg, basename, allowPartial) {
+  let location = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
+  let pathname = stripBasename(location.pathname || "/", basename);
+  if (pathname == null) {
+    return null;
+  }
+  let branches = flattenRoutes(routes);
+  rankRouteBranches(branches);
+  let matches = null;
+  let decoded = decodePath(pathname);
+  for (let i2 = 0; matches == null && i2 < branches.length; ++i2) {
+    matches = matchRouteBranch(branches[i2], decoded);
+  }
+  return matches;
+}
+function flattenRoutes(routes, branches, parentsMeta, parentPath) {
+  if (branches === void 0) {
+    branches = [];
+  }
+  if (parentsMeta === void 0) {
+    parentsMeta = [];
+  }
+  if (parentPath === void 0) {
+    parentPath = "";
+  }
+  let flattenRoute = (route, index, relativePath) => {
+    let meta = {
+      relativePath: relativePath === void 0 ? route.path || "" : relativePath,
+      caseSensitive: route.caseSensitive === true,
+      childrenIndex: index,
+      route
+    };
+    if (meta.relativePath.startsWith("/")) {
+      invariant(meta.relativePath.startsWith(parentPath), 'Absolute route path "' + meta.relativePath + '" nested under path ' + ('"' + parentPath + '" is not valid. An absolute child route path ') + "must start with the combined path of all its parent routes.");
+      meta.relativePath = meta.relativePath.slice(parentPath.length);
+    }
+    let path = joinPaths([parentPath, meta.relativePath]);
+    let routesMeta = parentsMeta.concat(meta);
+    if (route.children && route.children.length > 0) {
+      invariant(
+        // Our types know better, but runtime JS may not!
+        // @ts-expect-error
+        route.index !== true,
+        "Index routes must not have child routes. Please remove " + ('all child routes from route path "' + path + '".')
+      );
+      flattenRoutes(route.children, branches, routesMeta, path);
+    }
+    if (route.path == null && !route.index) {
+      return;
+    }
+    branches.push({
+      path,
+      score: computeScore(path, route.index),
+      routesMeta
+    });
+  };
+  routes.forEach((route, index) => {
+    var _route$path;
+    if (route.path === "" || !((_route$path = route.path) != null && _route$path.includes("?"))) {
+      flattenRoute(route, index);
+    } else {
+      for (let exploded of explodeOptionalSegments(route.path)) {
+        flattenRoute(route, index, exploded);
+      }
+    }
+  });
+  return branches;
+}
+function explodeOptionalSegments(path) {
+  let segments = path.split("/");
+  if (segments.length === 0) return [];
+  let [first, ...rest] = segments;
+  let isOptional = first.endsWith("?");
+  let required = first.replace(/\?$/, "");
+  if (rest.length === 0) {
+    return isOptional ? [required, ""] : [required];
+  }
+  let restExploded = explodeOptionalSegments(rest.join("/"));
+  let result = [];
+  result.push(...restExploded.map((subpath) => subpath === "" ? required : [required, subpath].join("/")));
+  if (isOptional) {
+    result.push(...restExploded);
+  }
+  return result.map((exploded) => path.startsWith("/") && exploded === "" ? "/" : exploded);
+}
+function rankRouteBranches(branches) {
+  branches.sort((a2, b) => a2.score !== b.score ? b.score - a2.score : compareIndexes(a2.routesMeta.map((meta) => meta.childrenIndex), b.routesMeta.map((meta) => meta.childrenIndex)));
+}
+const paramRe = /^:[\w-]+$/;
+const dynamicSegmentValue = 3;
+const indexRouteValue = 2;
+const emptySegmentValue = 1;
+const staticSegmentValue = 10;
+const splatPenalty = -2;
+const isSplat = (s2) => s2 === "*";
+function computeScore(path, index) {
+  let segments = path.split("/");
+  let initialScore = segments.length;
+  if (segments.some(isSplat)) {
+    initialScore += splatPenalty;
+  }
+  if (index) {
+    initialScore += indexRouteValue;
+  }
+  return segments.filter((s2) => !isSplat(s2)).reduce((score, segment) => score + (paramRe.test(segment) ? dynamicSegmentValue : segment === "" ? emptySegmentValue : staticSegmentValue), initialScore);
+}
+function compareIndexes(a2, b) {
+  let siblings = a2.length === b.length && a2.slice(0, -1).every((n2, i2) => n2 === b[i2]);
+  return siblings ? (
+    // If two routes are siblings, we should try to match the earlier sibling
+    // first. This allows people to have fine-grained control over the matching
+    // behavior by simply putting routes with identical paths in the order they
+    // want them tried.
+    a2[a2.length - 1] - b[b.length - 1]
+  ) : (
+    // Otherwise, it doesn't really make sense to rank non-siblings by index,
+    // so they sort equally.
+    0
+  );
+}
+function matchRouteBranch(branch, pathname, allowPartial) {
+  let {
+    routesMeta
+  } = branch;
+  let matchedParams = {};
+  let matchedPathname = "/";
+  let matches = [];
+  for (let i2 = 0; i2 < routesMeta.length; ++i2) {
+    let meta = routesMeta[i2];
+    let end = i2 === routesMeta.length - 1;
+    let remainingPathname = matchedPathname === "/" ? pathname : pathname.slice(matchedPathname.length) || "/";
+    let match = matchPath({
+      path: meta.relativePath,
+      caseSensitive: meta.caseSensitive,
+      end
+    }, remainingPathname);
+    let route = meta.route;
+    if (!match) {
+      return null;
+    }
+    Object.assign(matchedParams, match.params);
+    matches.push({
+      // TODO: Can this as be avoided?
+      params: matchedParams,
+      pathname: joinPaths([matchedPathname, match.pathname]),
+      pathnameBase: normalizePathname(joinPaths([matchedPathname, match.pathnameBase])),
+      route
+    });
+    if (match.pathnameBase !== "/") {
+      matchedPathname = joinPaths([matchedPathname, match.pathnameBase]);
+    }
+  }
+  return matches;
+}
+function matchPath(pattern, pathname) {
+  if (typeof pattern === "string") {
+    pattern = {
+      path: pattern,
+      caseSensitive: false,
+      end: true
+    };
+  }
+  let [matcher, compiledParams] = compilePath(pattern.path, pattern.caseSensitive, pattern.end);
+  let match = pathname.match(matcher);
+  if (!match) return null;
+  let matchedPathname = match[0];
+  let pathnameBase = matchedPathname.replace(/(.)\/+$/, "$1");
+  let captureGroups = match.slice(1);
+  let params = compiledParams.reduce((memo, _ref, index) => {
+    let {
+      paramName,
+      isOptional
+    } = _ref;
+    if (paramName === "*") {
+      let splatValue = captureGroups[index] || "";
+      pathnameBase = matchedPathname.slice(0, matchedPathname.length - splatValue.length).replace(/(.)\/+$/, "$1");
+    }
+    const value = captureGroups[index];
+    if (isOptional && !value) {
+      memo[paramName] = void 0;
+    } else {
+      memo[paramName] = (value || "").replace(/%2F/g, "/");
+    }
+    return memo;
+  }, {});
+  return {
+    params,
+    pathname: matchedPathname,
+    pathnameBase,
+    pattern
+  };
+}
+function compilePath(path, caseSensitive, end) {
+  if (caseSensitive === void 0) {
+    caseSensitive = false;
+  }
+  if (end === void 0) {
+    end = true;
+  }
+  warning(path === "*" || !path.endsWith("*") || path.endsWith("/*"), 'Route path "' + path + '" will be treated as if it were ' + ('"' + path.replace(/\*$/, "/*") + '" because the `*` character must ') + "always follow a `/` in the pattern. To get rid of this warning, " + ('please change the route path to "' + path.replace(/\*$/, "/*") + '".'));
+  let params = [];
+  let regexpSource = "^" + path.replace(/\/*\*?$/, "").replace(/^\/*/, "/").replace(/[\\.*+^${}|()[\]]/g, "\\$&").replace(/\/:([\w-]+)(\?)?/g, (_2, paramName, isOptional) => {
+    params.push({
+      paramName,
+      isOptional: isOptional != null
+    });
+    return isOptional ? "/?([^\\/]+)?" : "/([^\\/]+)";
+  });
+  if (path.endsWith("*")) {
+    params.push({
+      paramName: "*"
+    });
+    regexpSource += path === "*" || path === "/*" ? "(.*)$" : "(?:\\/(.+)|\\/*)$";
+  } else if (end) {
+    regexpSource += "\\/*$";
+  } else if (path !== "" && path !== "/") {
+    regexpSource += "(?:(?=\\/|$))";
+  } else ;
+  let matcher = new RegExp(regexpSource, caseSensitive ? void 0 : "i");
+  return [matcher, params];
+}
+function decodePath(value) {
+  try {
+    return value.split("/").map((v2) => decodeURIComponent(v2).replace(/\//g, "%2F")).join("/");
+  } catch (error) {
+    warning(false, 'The URL path "' + value + '" could not be decoded because it is is a malformed URL segment. This is probably due to a bad percent ' + ("encoding (" + error + ")."));
+    return value;
+  }
+}
+function stripBasename(pathname, basename) {
+  if (basename === "/") return pathname;
+  if (!pathname.toLowerCase().startsWith(basename.toLowerCase())) {
+    return null;
+  }
+  let startIndex = basename.endsWith("/") ? basename.length - 1 : basename.length;
+  let nextChar = pathname.charAt(startIndex);
+  if (nextChar && nextChar !== "/") {
+    return null;
+  }
+  return pathname.slice(startIndex) || "/";
+}
+function resolvePath(to, fromPathname) {
+  if (fromPathname === void 0) {
+    fromPathname = "/";
+  }
+  let {
+    pathname: toPathname,
+    search = "",
+    hash = ""
+  } = typeof to === "string" ? parsePath(to) : to;
+  let pathname;
+  if (toPathname) {
+    toPathname = removeDoubleSlashes(toPathname);
+    if (toPathname.startsWith("/")) {
+      pathname = resolvePathname(toPathname.substring(1), "/");
+    } else {
+      pathname = resolvePathname(toPathname, fromPathname);
+    }
+  } else {
+    pathname = fromPathname;
+  }
+  return {
+    pathname,
+    search: normalizeSearch$1(search),
+    hash: normalizeHash(hash)
+  };
+}
+function resolvePathname(relativePath, fromPathname) {
+  let segments = fromPathname.replace(/\/+$/, "").split("/");
+  let relativeSegments = relativePath.split("/");
+  relativeSegments.forEach((segment) => {
+    if (segment === "..") {
+      if (segments.length > 1) segments.pop();
+    } else if (segment !== ".") {
+      segments.push(segment);
+    }
+  });
+  return segments.length > 1 ? segments.join("/") : "/";
+}
+function getInvalidPathError(char, field, dest, path) {
+  return "Cannot include a '" + char + "' character in a manually specified " + ("`to." + field + "` field [" + JSON.stringify(path) + "].  Please separate it out to the ") + ("`to." + dest + "` field. Alternatively you may provide the full path as ") + 'a string in <Link to="..."> and the router will parse it for you.';
+}
+function getPathContributingMatches(matches) {
+  return matches.filter((match, index) => index === 0 || match.route.path && match.route.path.length > 0);
+}
+function getResolveToMatches(matches, v7_relativeSplatPath) {
+  let pathMatches = getPathContributingMatches(matches);
+  if (v7_relativeSplatPath) {
+    return pathMatches.map((match, idx) => idx === pathMatches.length - 1 ? match.pathname : match.pathnameBase);
+  }
+  return pathMatches.map((match) => match.pathnameBase);
+}
+function resolveTo(toArg, routePathnames, locationPathname, isPathRelative) {
+  if (isPathRelative === void 0) {
+    isPathRelative = false;
+  }
+  let to;
+  if (typeof toArg === "string") {
+    to = parsePath(toArg);
+  } else {
+    to = _extends$2({}, toArg);
+    invariant(!to.pathname || !to.pathname.includes("?"), getInvalidPathError("?", "pathname", "search", to));
+    invariant(!to.pathname || !to.pathname.includes("#"), getInvalidPathError("#", "pathname", "hash", to));
+    invariant(!to.search || !to.search.includes("#"), getInvalidPathError("#", "search", "hash", to));
+  }
+  let isEmptyPath = toArg === "" || to.pathname === "";
+  let toPathname = isEmptyPath ? "/" : to.pathname;
+  let from;
+  if (toPathname == null) {
+    from = locationPathname;
+  } else {
+    let routePathnameIndex = routePathnames.length - 1;
+    if (!isPathRelative && toPathname.startsWith("..")) {
+      let toSegments = toPathname.split("/");
+      while (toSegments[0] === "..") {
+        toSegments.shift();
+        routePathnameIndex -= 1;
+      }
+      to.pathname = toSegments.join("/");
+    }
+    from = routePathnameIndex >= 0 ? routePathnames[routePathnameIndex] : "/";
+  }
+  let path = resolvePath(to, from);
+  let hasExplicitTrailingSlash = toPathname && toPathname !== "/" && toPathname.endsWith("/");
+  let hasCurrentTrailingSlash = (isEmptyPath || toPathname === ".") && locationPathname.endsWith("/");
+  if (!path.pathname.endsWith("/") && (hasExplicitTrailingSlash || hasCurrentTrailingSlash)) {
+    path.pathname += "/";
+  }
+  return path;
+}
+const removeDoubleSlashes = (path) => path.replace(/\/\/+/g, "/");
+const joinPaths = (paths) => removeDoubleSlashes(paths.join("/"));
+const normalizePathname = (pathname) => pathname.replace(/\/+$/, "").replace(/^\/*/, "/");
+const normalizeSearch$1 = (search) => !search || search === "?" ? "" : search.startsWith("?") ? search : "?" + search;
+const normalizeHash = (hash) => !hash || hash === "#" ? "" : hash.startsWith("#") ? hash : "#" + hash;
+function isRouteErrorResponse(error) {
+  return error != null && typeof error.status === "number" && typeof error.statusText === "string" && typeof error.internal === "boolean" && "data" in error;
+}
+const validMutationMethodsArr = ["post", "put", "patch", "delete"];
+new Set(validMutationMethodsArr);
+const validRequestMethodsArr = ["get", ...validMutationMethodsArr];
+new Set(validRequestMethodsArr);
+function _extends$1() {
+  return _extends$1 = Object.assign ? Object.assign.bind() : function(n2) {
+    for (var e2 = 1; e2 < arguments.length; e2++) {
+      var t2 = arguments[e2];
+      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
+    }
+    return n2;
+  }, _extends$1.apply(null, arguments);
+}
+const DataRouterContext = /* @__PURE__ */ reactExports.createContext(null);
+const DataRouterStateContext = /* @__PURE__ */ reactExports.createContext(null);
+const NavigationContext = /* @__PURE__ */ reactExports.createContext(null);
+const LocationContext = /* @__PURE__ */ reactExports.createContext(null);
+const RouteContext = /* @__PURE__ */ reactExports.createContext({
+  outlet: null,
+  matches: [],
+  isDataRoute: false
+});
+const RouteErrorContext = /* @__PURE__ */ reactExports.createContext(null);
+function useHref(to, _temp) {
+  let {
+    relative
+  } = _temp === void 0 ? {} : _temp;
+  !useInRouterContext() ? invariant(false) : void 0;
+  let {
+    basename,
+    navigator: navigator2
+  } = reactExports.useContext(NavigationContext);
+  let {
+    hash,
+    pathname,
+    search
+  } = useResolvedPath(to, {
+    relative
+  });
+  let joinedPathname = pathname;
+  if (basename !== "/") {
+    joinedPathname = pathname === "/" ? basename : joinPaths([basename, pathname]);
+  }
+  return navigator2.createHref({
+    pathname: joinedPathname,
+    search,
+    hash
+  });
+}
+function useInRouterContext() {
+  return reactExports.useContext(LocationContext) != null;
+}
+function useLocation() {
+  !useInRouterContext() ? invariant(false) : void 0;
+  return reactExports.useContext(LocationContext).location;
+}
+function useIsomorphicLayoutEffect(cb) {
+  let isStatic = reactExports.useContext(NavigationContext).static;
+  if (!isStatic) {
+    reactExports.useLayoutEffect(cb);
+  }
+}
+function useNavigate() {
+  let {
+    isDataRoute
+  } = reactExports.useContext(RouteContext);
+  return isDataRoute ? useNavigateStable() : useNavigateUnstable();
+}
+function useNavigateUnstable() {
+  !useInRouterContext() ? invariant(false) : void 0;
+  let dataRouterContext = reactExports.useContext(DataRouterContext);
+  let {
+    basename,
+    future,
+    navigator: navigator2
+  } = reactExports.useContext(NavigationContext);
+  let {
+    matches
+  } = reactExports.useContext(RouteContext);
+  let {
+    pathname: locationPathname
+  } = useLocation();
+  let routePathnamesJson = JSON.stringify(getResolveToMatches(matches, future.v7_relativeSplatPath));
+  let activeRef = reactExports.useRef(false);
+  useIsomorphicLayoutEffect(() => {
+    activeRef.current = true;
+  });
+  let navigate = reactExports.useCallback(function(to, options) {
+    if (options === void 0) {
+      options = {};
+    }
+    if (!activeRef.current) return;
+    if (typeof to === "number") {
+      navigator2.go(to);
+      return;
+    }
+    let path = resolveTo(to, JSON.parse(routePathnamesJson), locationPathname, options.relative === "path");
+    if (dataRouterContext == null && basename !== "/") {
+      path.pathname = path.pathname === "/" ? basename : joinPaths([basename, path.pathname]);
+    }
+    (!!options.replace ? navigator2.replace : navigator2.push)(path, options.state, options);
+  }, [basename, navigator2, routePathnamesJson, locationPathname, dataRouterContext]);
+  return navigate;
+}
+const OutletContext = /* @__PURE__ */ reactExports.createContext(null);
+function useOutlet(context) {
+  let outlet = reactExports.useContext(RouteContext).outlet;
+  if (outlet) {
+    return /* @__PURE__ */ reactExports.createElement(OutletContext.Provider, {
+      value: context
+    }, outlet);
+  }
+  return outlet;
+}
+function useParams() {
+  let {
+    matches
+  } = reactExports.useContext(RouteContext);
+  let routeMatch = matches[matches.length - 1];
+  return routeMatch ? routeMatch.params : {};
+}
+function useResolvedPath(to, _temp2) {
+  let {
+    relative
+  } = _temp2 === void 0 ? {} : _temp2;
+  let {
+    future
+  } = reactExports.useContext(NavigationContext);
+  let {
+    matches
+  } = reactExports.useContext(RouteContext);
+  let {
+    pathname: locationPathname
+  } = useLocation();
+  let routePathnamesJson = JSON.stringify(getResolveToMatches(matches, future.v7_relativeSplatPath));
+  return reactExports.useMemo(() => resolveTo(to, JSON.parse(routePathnamesJson), locationPathname, relative === "path"), [to, routePathnamesJson, locationPathname, relative]);
+}
+function useRoutes(routes, locationArg) {
+  return useRoutesImpl(routes, locationArg);
+}
+function useRoutesImpl(routes, locationArg, dataRouterState, future) {
+  !useInRouterContext() ? invariant(false) : void 0;
+  let {
+    navigator: navigator2
+  } = reactExports.useContext(NavigationContext);
+  let {
+    matches: parentMatches
+  } = reactExports.useContext(RouteContext);
+  let routeMatch = parentMatches[parentMatches.length - 1];
+  let parentParams = routeMatch ? routeMatch.params : {};
+  routeMatch ? routeMatch.pathname : "/";
+  let parentPathnameBase = routeMatch ? routeMatch.pathnameBase : "/";
+  routeMatch && routeMatch.route;
+  let locationFromContext = useLocation();
+  let location;
+  if (locationArg) {
+    var _parsedLocationArg$pa;
+    let parsedLocationArg = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
+    !(parentPathnameBase === "/" || ((_parsedLocationArg$pa = parsedLocationArg.pathname) == null ? void 0 : _parsedLocationArg$pa.startsWith(parentPathnameBase))) ? invariant(false) : void 0;
+    location = parsedLocationArg;
+  } else {
+    location = locationFromContext;
+  }
+  let pathname = location.pathname || "/";
+  let remainingPathname = pathname;
+  if (parentPathnameBase !== "/") {
+    let parentSegments = parentPathnameBase.replace(/^\//, "").split("/");
+    let segments = pathname.replace(/^\//, "").split("/");
+    remainingPathname = "/" + segments.slice(parentSegments.length).join("/");
+  }
+  let matches = matchRoutes(routes, {
+    pathname: remainingPathname
+  });
+  let renderedMatches = _renderMatches(matches && matches.map((match) => Object.assign({}, match, {
+    params: Object.assign({}, parentParams, match.params),
+    pathname: joinPaths([
+      parentPathnameBase,
+      // Re-encode pathnames that were decoded inside matchRoutes
+      navigator2.encodeLocation ? navigator2.encodeLocation(match.pathname).pathname : match.pathname
+    ]),
+    pathnameBase: match.pathnameBase === "/" ? parentPathnameBase : joinPaths([
+      parentPathnameBase,
+      // Re-encode pathnames that were decoded inside matchRoutes
+      navigator2.encodeLocation ? navigator2.encodeLocation(match.pathnameBase).pathname : match.pathnameBase
+    ])
+  })), parentMatches, dataRouterState, future);
+  if (locationArg && renderedMatches) {
+    return /* @__PURE__ */ reactExports.createElement(LocationContext.Provider, {
+      value: {
+        location: _extends$1({
+          pathname: "/",
+          search: "",
+          hash: "",
+          state: null,
+          key: "default"
+        }, location),
+        navigationType: Action.Pop
+      }
+    }, renderedMatches);
+  }
+  return renderedMatches;
+}
+function DefaultErrorComponent() {
+  let error = useRouteError();
+  let message = isRouteErrorResponse(error) ? error.status + " " + error.statusText : error instanceof Error ? error.message : JSON.stringify(error);
+  let stack = error instanceof Error ? error.stack : null;
+  let lightgrey = "rgba(200,200,200, 0.5)";
+  let preStyles = {
+    padding: "0.5rem",
+    backgroundColor: lightgrey
+  };
+  let devInfo = null;
+  return /* @__PURE__ */ reactExports.createElement(reactExports.Fragment, null, /* @__PURE__ */ reactExports.createElement("h2", null, "Unexpected Application Error!"), /* @__PURE__ */ reactExports.createElement("h3", {
+    style: {
+      fontStyle: "italic"
+    }
+  }, message), stack ? /* @__PURE__ */ reactExports.createElement("pre", {
+    style: preStyles
+  }, stack) : null, devInfo);
+}
+const defaultErrorElement = /* @__PURE__ */ reactExports.createElement(DefaultErrorComponent, null);
+class RenderErrorBoundary extends reactExports.Component {
+  constructor(props) {
+    super(props);
+    this.state = {
+      location: props.location,
+      revalidation: props.revalidation,
+      error: props.error
+    };
+  }
+  static getDerivedStateFromError(error) {
+    return {
+      error
+    };
+  }
+  static getDerivedStateFromProps(props, state) {
+    if (state.location !== props.location || state.revalidation !== "idle" && props.revalidation === "idle") {
+      return {
+        error: props.error,
+        location: props.location,
+        revalidation: props.revalidation
+      };
+    }
+    return {
+      error: props.error !== void 0 ? props.error : state.error,
+      location: state.location,
+      revalidation: props.revalidation || state.revalidation
+    };
+  }
+  componentDidCatch(error, errorInfo) {
+    console.error("React Router caught the following error during render", error, errorInfo);
+  }
+  render() {
+    return this.state.error !== void 0 ? /* @__PURE__ */ reactExports.createElement(RouteContext.Provider, {
+      value: this.props.routeContext
+    }, /* @__PURE__ */ reactExports.createElement(RouteErrorContext.Provider, {
+      value: this.state.error,
+      children: this.props.component
+    })) : this.props.children;
+  }
+}
+function RenderedRoute(_ref) {
+  let {
+    routeContext,
+    match,
+    children
+  } = _ref;
+  let dataRouterContext = reactExports.useContext(DataRouterContext);
+  if (dataRouterContext && dataRouterContext.static && dataRouterContext.staticContext && (match.route.errorElement || match.route.ErrorBoundary)) {
+    dataRouterContext.staticContext._deepestRenderedBoundaryId = match.route.id;
+  }
+  return /* @__PURE__ */ reactExports.createElement(RouteContext.Provider, {
+    value: routeContext
+  }, children);
+}
+function _renderMatches(matches, parentMatches, dataRouterState, future) {
+  var _dataRouterState;
+  if (parentMatches === void 0) {
+    parentMatches = [];
+  }
+  if (dataRouterState === void 0) {
+    dataRouterState = null;
+  }
+  if (future === void 0) {
+    future = null;
+  }
+  if (matches == null) {
+    var _future;
+    if (!dataRouterState) {
+      return null;
+    }
+    if (dataRouterState.errors) {
+      matches = dataRouterState.matches;
+    } else if ((_future = future) != null && _future.v7_partialHydration && parentMatches.length === 0 && !dataRouterState.initialized && dataRouterState.matches.length > 0) {
+      matches = dataRouterState.matches;
+    } else {
+      return null;
+    }
+  }
+  let renderedMatches = matches;
+  let errors = (_dataRouterState = dataRouterState) == null ? void 0 : _dataRouterState.errors;
+  if (errors != null) {
+    let errorIndex = renderedMatches.findIndex((m2) => m2.route.id && (errors == null ? void 0 : errors[m2.route.id]) !== void 0);
+    !(errorIndex >= 0) ? invariant(false) : void 0;
+    renderedMatches = renderedMatches.slice(0, Math.min(renderedMatches.length, errorIndex + 1));
+  }
+  let renderFallback = false;
+  let fallbackIndex = -1;
+  if (dataRouterState && future && future.v7_partialHydration) {
+    for (let i2 = 0; i2 < renderedMatches.length; i2++) {
+      let match = renderedMatches[i2];
+      if (match.route.HydrateFallback || match.route.hydrateFallbackElement) {
+        fallbackIndex = i2;
+      }
+      if (match.route.id) {
+        let {
+          loaderData,
+          errors: errors2
+        } = dataRouterState;
+        let needsToRunLoader = match.route.loader && loaderData[match.route.id] === void 0 && (!errors2 || errors2[match.route.id] === void 0);
+        if (match.route.lazy || needsToRunLoader) {
+          renderFallback = true;
+          if (fallbackIndex >= 0) {
+            renderedMatches = renderedMatches.slice(0, fallbackIndex + 1);
+          } else {
+            renderedMatches = [renderedMatches[0]];
+          }
+          break;
+        }
+      }
+    }
+  }
+  return renderedMatches.reduceRight((outlet, match, index) => {
+    let error;
+    let shouldRenderHydrateFallback = false;
+    let errorElement = null;
+    let hydrateFallbackElement = null;
+    if (dataRouterState) {
+      error = errors && match.route.id ? errors[match.route.id] : void 0;
+      errorElement = match.route.errorElement || defaultErrorElement;
+      if (renderFallback) {
+        if (fallbackIndex < 0 && index === 0) {
+          warningOnce("route-fallback");
+          shouldRenderHydrateFallback = true;
+          hydrateFallbackElement = null;
+        } else if (fallbackIndex === index) {
+          shouldRenderHydrateFallback = true;
+          hydrateFallbackElement = match.route.hydrateFallbackElement || null;
+        }
+      }
+    }
+    let matches2 = parentMatches.concat(renderedMatches.slice(0, index + 1));
+    let getChildren = () => {
+      let children;
+      if (error) {
+        children = errorElement;
+      } else if (shouldRenderHydrateFallback) {
+        children = hydrateFallbackElement;
+      } else if (match.route.Component) {
+        children = /* @__PURE__ */ reactExports.createElement(match.route.Component, null);
+      } else if (match.route.element) {
+        children = match.route.element;
+      } else {
+        children = outlet;
+      }
+      return /* @__PURE__ */ reactExports.createElement(RenderedRoute, {
+        match,
+        routeContext: {
+          outlet,
+          matches: matches2,
+          isDataRoute: dataRouterState != null
+        },
+        children
+      });
+    };
+    return dataRouterState && (match.route.ErrorBoundary || match.route.errorElement || index === 0) ? /* @__PURE__ */ reactExports.createElement(RenderErrorBoundary, {
+      location: dataRouterState.location,
+      revalidation: dataRouterState.revalidation,
+      component: errorElement,
+      error,
+      children: getChildren(),
+      routeContext: {
+        outlet: null,
+        matches: matches2,
+        isDataRoute: true
+      }
+    }) : getChildren();
+  }, null);
+}
+var DataRouterHook$1 = /* @__PURE__ */ (function(DataRouterHook2) {
+  DataRouterHook2["UseBlocker"] = "useBlocker";
+  DataRouterHook2["UseRevalidator"] = "useRevalidator";
+  DataRouterHook2["UseNavigateStable"] = "useNavigate";
+  return DataRouterHook2;
+})(DataRouterHook$1 || {});
+var DataRouterStateHook$1 = /* @__PURE__ */ (function(DataRouterStateHook2) {
+  DataRouterStateHook2["UseBlocker"] = "useBlocker";
+  DataRouterStateHook2["UseLoaderData"] = "useLoaderData";
+  DataRouterStateHook2["UseActionData"] = "useActionData";
+  DataRouterStateHook2["UseRouteError"] = "useRouteError";
+  DataRouterStateHook2["UseNavigation"] = "useNavigation";
+  DataRouterStateHook2["UseRouteLoaderData"] = "useRouteLoaderData";
+  DataRouterStateHook2["UseMatches"] = "useMatches";
+  DataRouterStateHook2["UseRevalidator"] = "useRevalidator";
+  DataRouterStateHook2["UseNavigateStable"] = "useNavigate";
+  DataRouterStateHook2["UseRouteId"] = "useRouteId";
+  return DataRouterStateHook2;
+})(DataRouterStateHook$1 || {});
+function useDataRouterContext$1(hookName) {
+  let ctx = reactExports.useContext(DataRouterContext);
+  !ctx ? invariant(false) : void 0;
+  return ctx;
+}
+function useDataRouterState(hookName) {
+  let state = reactExports.useContext(DataRouterStateContext);
+  !state ? invariant(false) : void 0;
+  return state;
+}
+function useRouteContext(hookName) {
+  let route = reactExports.useContext(RouteContext);
+  !route ? invariant(false) : void 0;
+  return route;
+}
+function useCurrentRouteId(hookName) {
+  let route = useRouteContext();
+  let thisRoute = route.matches[route.matches.length - 1];
+  !thisRoute.route.id ? invariant(false) : void 0;
+  return thisRoute.route.id;
+}
+function useRouteError() {
+  var _state$errors;
+  let error = reactExports.useContext(RouteErrorContext);
+  let state = useDataRouterState();
+  let routeId = useCurrentRouteId();
+  if (error !== void 0) {
+    return error;
+  }
+  return (_state$errors = state.errors) == null ? void 0 : _state$errors[routeId];
+}
+function useNavigateStable() {
+  let {
+    router
+  } = useDataRouterContext$1(DataRouterHook$1.UseNavigateStable);
+  let id = useCurrentRouteId(DataRouterStateHook$1.UseNavigateStable);
+  let activeRef = reactExports.useRef(false);
+  useIsomorphicLayoutEffect(() => {
+    activeRef.current = true;
+  });
+  let navigate = reactExports.useCallback(function(to, options) {
+    if (options === void 0) {
+      options = {};
+    }
+    if (!activeRef.current) return;
+    if (typeof to === "number") {
+      router.navigate(to);
+    } else {
+      router.navigate(to, _extends$1({
+        fromRouteId: id
+      }, options));
+    }
+  }, [router, id]);
+  return navigate;
+}
+const alreadyWarned$1 = {};
+function warningOnce(key, cond, message) {
+  if (!alreadyWarned$1[key]) {
+    alreadyWarned$1[key] = true;
+  }
+}
+function logV6DeprecationWarnings(renderFuture, routerFuture) {
+  if ((renderFuture == null ? void 0 : renderFuture.v7_startTransition) === void 0) ;
+  if ((renderFuture == null ? void 0 : renderFuture.v7_relativeSplatPath) === void 0 && true) ;
+}
+function Navigate(_ref4) {
+  let {
+    to,
+    replace: replace2,
+    state,
+    relative
+  } = _ref4;
+  !useInRouterContext() ? invariant(false) : void 0;
+  let {
+    future,
+    static: isStatic
+  } = reactExports.useContext(NavigationContext);
+  let {
+    matches
+  } = reactExports.useContext(RouteContext);
+  let {
+    pathname: locationPathname
+  } = useLocation();
+  let navigate = useNavigate();
+  let path = resolveTo(to, getResolveToMatches(matches, future.v7_relativeSplatPath), locationPathname, relative === "path");
+  let jsonPath = JSON.stringify(path);
+  reactExports.useEffect(() => navigate(JSON.parse(jsonPath), {
+    replace: replace2,
+    state,
+    relative
+  }), [navigate, jsonPath, relative, replace2, state]);
+  return null;
+}
+function Outlet(props) {
+  return useOutlet(props.context);
+}
+function Route(_props) {
+  invariant(false);
+}
+function Router(_ref5) {
+  let {
+    basename: basenameProp = "/",
+    children = null,
+    location: locationProp,
+    navigationType = Action.Pop,
+    navigator: navigator2,
+    static: staticProp = false,
+    future
+  } = _ref5;
+  !!useInRouterContext() ? invariant(false) : void 0;
+  let basename = basenameProp.replace(/^\/*/, "/");
+  let navigationContext = reactExports.useMemo(() => ({
+    basename,
+    navigator: navigator2,
+    static: staticProp,
+    future: _extends$1({
+      v7_relativeSplatPath: false
+    }, future)
+  }), [basename, future, navigator2, staticProp]);
+  if (typeof locationProp === "string") {
+    locationProp = parsePath(locationProp);
+  }
+  let {
+    pathname = "/",
+    search = "",
+    hash = "",
+    state = null,
+    key = "default"
+  } = locationProp;
+  let locationContext = reactExports.useMemo(() => {
+    let trailingPathname = stripBasename(pathname, basename);
+    if (trailingPathname == null) {
+      return null;
+    }
+    return {
+      location: {
+        pathname: trailingPathname,
+        search,
+        hash,
+        state,
+        key
+      },
+      navigationType
+    };
+  }, [basename, pathname, search, hash, state, key, navigationType]);
+  if (locationContext == null) {
+    return null;
+  }
+  return /* @__PURE__ */ reactExports.createElement(NavigationContext.Provider, {
+    value: navigationContext
+  }, /* @__PURE__ */ reactExports.createElement(LocationContext.Provider, {
+    children,
+    value: locationContext
+  }));
+}
+function Routes(_ref6) {
+  let {
+    children,
+    location
+  } = _ref6;
+  return useRoutes(createRoutesFromChildren(children), location);
+}
+new Promise(() => {
+});
+function createRoutesFromChildren(children, parentPath) {
+  if (parentPath === void 0) {
+    parentPath = [];
+  }
+  let routes = [];
+  reactExports.Children.forEach(children, (element, index) => {
+    if (!/* @__PURE__ */ reactExports.isValidElement(element)) {
+      return;
+    }
+    let treePath = [...parentPath, index];
+    if (element.type === reactExports.Fragment) {
+      routes.push.apply(routes, createRoutesFromChildren(element.props.children, treePath));
+      return;
+    }
+    !(element.type === Route) ? invariant(false) : void 0;
+    !(!element.props.index || !element.props.children) ? invariant(false) : void 0;
+    let route = {
+      id: element.props.id || treePath.join("-"),
+      caseSensitive: element.props.caseSensitive,
+      element: element.props.element,
+      Component: element.props.Component,
+      index: element.props.index,
+      path: element.props.path,
+      loader: element.props.loader,
+      action: element.props.action,
+      errorElement: element.props.errorElement,
+      ErrorBoundary: element.props.ErrorBoundary,
+      hasErrorBoundary: element.props.ErrorBoundary != null || element.props.errorElement != null,
+      shouldRevalidate: element.props.shouldRevalidate,
+      handle: element.props.handle,
+      lazy: element.props.lazy
+    };
+    if (element.props.children) {
+      route.children = createRoutesFromChildren(element.props.children, treePath);
+    }
+    routes.push(route);
+  });
+  return routes;
+}
+function _extends() {
+  return _extends = Object.assign ? Object.assign.bind() : function(n2) {
+    for (var e2 = 1; e2 < arguments.length; e2++) {
+      var t2 = arguments[e2];
+      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
+    }
+    return n2;
+  }, _extends.apply(null, arguments);
+}
+function _objectWithoutPropertiesLoose(r, e2) {
+  if (null == r) return {};
+  var t2 = {};
+  for (var n2 in r) if ({}.hasOwnProperty.call(r, n2)) {
+    if (-1 !== e2.indexOf(n2)) continue;
+    t2[n2] = r[n2];
+  }
+  return t2;
+}
+function isModifiedEvent(event) {
+  return !!(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey);
+}
+function shouldProcessLinkClick(event, target) {
+  return event.button === 0 && // Ignore everything but left clicks
+  (!target || target === "_self") && // Let browser handle "target=_blank" etc.
+  !isModifiedEvent(event);
+}
+function createSearchParams(init) {
+  if (init === void 0) {
+    init = "";
+  }
+  return new URLSearchParams(typeof init === "string" || Array.isArray(init) || init instanceof URLSearchParams ? init : Object.keys(init).reduce((memo, key) => {
+    let value = init[key];
+    return memo.concat(Array.isArray(value) ? value.map((v2) => [key, v2]) : [[key, value]]);
+  }, []));
+}
+function getSearchParamsForLocation(locationSearch, defaultSearchParams) {
+  let searchParams = createSearchParams(locationSearch);
+  if (defaultSearchParams) {
+    defaultSearchParams.forEach((_2, key) => {
+      if (!searchParams.has(key)) {
+        defaultSearchParams.getAll(key).forEach((value) => {
+          searchParams.append(key, value);
+        });
+      }
+    });
+  }
+  return searchParams;
+}
+const _excluded = ["onClick", "relative", "reloadDocument", "replace", "state", "target", "to", "preventScrollReset", "viewTransition"], _excluded2 = ["aria-current", "caseSensitive", "className", "end", "style", "to", "viewTransition", "children"];
+const REACT_ROUTER_VERSION = "6";
+try {
+  window.__reactRouterVersion = REACT_ROUTER_VERSION;
+} catch (e2) {
+}
+const ViewTransitionContext = /* @__PURE__ */ reactExports.createContext({
+  isTransitioning: false
+});
+const START_TRANSITION = "startTransition";
+const startTransitionImpl = React$1[START_TRANSITION];
+function BrowserRouter(_ref4) {
+  let {
+    basename,
+    children,
+    future,
+    window: window2
+  } = _ref4;
+  let historyRef = reactExports.useRef();
+  if (historyRef.current == null) {
+    historyRef.current = createBrowserHistory({
+      window: window2,
+      v5Compat: true
+    });
+  }
+  let history = historyRef.current;
+  let [state, setStateImpl] = reactExports.useState({
+    action: history.action,
+    location: history.location
+  });
+  let {
+    v7_startTransition
+  } = future || {};
+  let setState = reactExports.useCallback((newState) => {
+    v7_startTransition && startTransitionImpl ? startTransitionImpl(() => setStateImpl(newState)) : setStateImpl(newState);
+  }, [setStateImpl, v7_startTransition]);
+  reactExports.useLayoutEffect(() => history.listen(setState), [history, setState]);
+  reactExports.useEffect(() => logV6DeprecationWarnings(future), [future]);
+  return /* @__PURE__ */ reactExports.createElement(Router, {
+    basename,
+    children,
+    location: state.location,
+    navigationType: state.action,
+    navigator: history,
+    future
+  });
+}
+const isBrowser = typeof window !== "undefined" && typeof window.document !== "undefined" && typeof window.document.createElement !== "undefined";
+const ABSOLUTE_URL_REGEX = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+const Link = /* @__PURE__ */ reactExports.forwardRef(function LinkWithRef(_ref7, ref) {
+  let {
+    onClick,
+    relative,
+    reloadDocument,
+    replace: replace2,
+    state,
+    target,
+    to,
+    preventScrollReset,
+    viewTransition
+  } = _ref7, rest = _objectWithoutPropertiesLoose(_ref7, _excluded);
+  let {
+    basename
+  } = reactExports.useContext(NavigationContext);
+  let absoluteHref;
+  let isExternal = false;
+  if (typeof to === "string" && ABSOLUTE_URL_REGEX.test(to)) {
+    absoluteHref = to;
+    if (isBrowser) {
+      try {
+        let currentUrl = new URL(window.location.href);
+        let targetUrl = to.startsWith("//") ? new URL(currentUrl.protocol + to) : new URL(to);
+        let path = stripBasename(targetUrl.pathname, basename);
+        if (targetUrl.origin === currentUrl.origin && path != null) {
+          to = path + targetUrl.search + targetUrl.hash;
+        } else {
+          isExternal = true;
+        }
+      } catch (e2) {
+      }
+    }
+  }
+  let href = useHref(to, {
+    relative
+  });
+  let internalOnClick = useLinkClickHandler(to, {
+    replace: replace2,
+    state,
+    target,
+    preventScrollReset,
+    relative,
+    viewTransition
+  });
+  function handleClick(event) {
+    if (onClick) onClick(event);
+    if (!event.defaultPrevented) {
+      internalOnClick(event);
+    }
+  }
+  return (
+    // eslint-disable-next-line jsx-a11y/anchor-has-content
+    /* @__PURE__ */ reactExports.createElement("a", _extends({}, rest, {
+      href: absoluteHref || href,
+      onClick: isExternal || reloadDocument ? onClick : handleClick,
+      ref,
+      target
+    }))
+  );
+});
+const NavLink = /* @__PURE__ */ reactExports.forwardRef(function NavLinkWithRef(_ref8, ref) {
+  let {
+    "aria-current": ariaCurrentProp = "page",
+    caseSensitive = false,
+    className: classNameProp = "",
+    end = false,
+    style: styleProp,
+    to,
+    viewTransition,
+    children
+  } = _ref8, rest = _objectWithoutPropertiesLoose(_ref8, _excluded2);
+  let path = useResolvedPath(to, {
+    relative: rest.relative
+  });
+  let location = useLocation();
+  let routerState = reactExports.useContext(DataRouterStateContext);
+  let {
+    navigator: navigator2,
+    basename
+  } = reactExports.useContext(NavigationContext);
+  let isTransitioning = routerState != null && // Conditional usage is OK here because the usage of a data router is static
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  useViewTransitionState(path) && viewTransition === true;
+  let toPathname = navigator2.encodeLocation ? navigator2.encodeLocation(path).pathname : path.pathname;
+  let locationPathname = location.pathname;
+  let nextLocationPathname = routerState && routerState.navigation && routerState.navigation.location ? routerState.navigation.location.pathname : null;
+  if (!caseSensitive) {
+    locationPathname = locationPathname.toLowerCase();
+    nextLocationPathname = nextLocationPathname ? nextLocationPathname.toLowerCase() : null;
+    toPathname = toPathname.toLowerCase();
+  }
+  if (nextLocationPathname && basename) {
+    nextLocationPathname = stripBasename(nextLocationPathname, basename) || nextLocationPathname;
+  }
+  const endSlashPosition = toPathname !== "/" && toPathname.endsWith("/") ? toPathname.length - 1 : toPathname.length;
+  let isActive = locationPathname === toPathname || !end && locationPathname.startsWith(toPathname) && locationPathname.charAt(endSlashPosition) === "/";
+  let isPending = nextLocationPathname != null && (nextLocationPathname === toPathname || !end && nextLocationPathname.startsWith(toPathname) && nextLocationPathname.charAt(toPathname.length) === "/");
+  let renderProps = {
+    isActive,
+    isPending,
+    isTransitioning
+  };
+  let ariaCurrent = isActive ? ariaCurrentProp : void 0;
+  let className;
+  if (typeof classNameProp === "function") {
+    className = classNameProp(renderProps);
+  } else {
+    className = [classNameProp, isActive ? "active" : null, isPending ? "pending" : null, isTransitioning ? "transitioning" : null].filter(Boolean).join(" ");
+  }
+  let style = typeof styleProp === "function" ? styleProp(renderProps) : styleProp;
+  return /* @__PURE__ */ reactExports.createElement(Link, _extends({}, rest, {
+    "aria-current": ariaCurrent,
+    className,
+    ref,
+    style,
+    to,
+    viewTransition
+  }), typeof children === "function" ? children(renderProps) : children);
+});
+var DataRouterHook;
+(function(DataRouterHook2) {
+  DataRouterHook2["UseScrollRestoration"] = "useScrollRestoration";
+  DataRouterHook2["UseSubmit"] = "useSubmit";
+  DataRouterHook2["UseSubmitFetcher"] = "useSubmitFetcher";
+  DataRouterHook2["UseFetcher"] = "useFetcher";
+  DataRouterHook2["useViewTransitionState"] = "useViewTransitionState";
+})(DataRouterHook || (DataRouterHook = {}));
+var DataRouterStateHook;
+(function(DataRouterStateHook2) {
+  DataRouterStateHook2["UseFetcher"] = "useFetcher";
+  DataRouterStateHook2["UseFetchers"] = "useFetchers";
+  DataRouterStateHook2["UseScrollRestoration"] = "useScrollRestoration";
+})(DataRouterStateHook || (DataRouterStateHook = {}));
+function useDataRouterContext(hookName) {
+  let ctx = reactExports.useContext(DataRouterContext);
+  !ctx ? invariant(false) : void 0;
+  return ctx;
+}
+function useLinkClickHandler(to, _temp) {
+  let {
+    target,
+    replace: replaceProp,
+    state,
+    preventScrollReset,
+    relative,
+    viewTransition
+  } = _temp === void 0 ? {} : _temp;
+  let navigate = useNavigate();
+  let location = useLocation();
+  let path = useResolvedPath(to, {
+    relative
+  });
+  return reactExports.useCallback((event) => {
+    if (shouldProcessLinkClick(event, target)) {
+      event.preventDefault();
+      let replace2 = replaceProp !== void 0 ? replaceProp : createPath(location) === createPath(path);
+      navigate(to, {
+        replace: replace2,
+        state,
+        preventScrollReset,
+        relative,
+        viewTransition
+      });
+    }
+  }, [location, navigate, path, replaceProp, state, target, to, preventScrollReset, relative, viewTransition]);
+}
+function useSearchParams(defaultInit) {
+  let defaultSearchParamsRef = reactExports.useRef(createSearchParams(defaultInit));
+  let hasSetSearchParamsRef = reactExports.useRef(false);
+  let location = useLocation();
+  let searchParams = reactExports.useMemo(() => (
+    // Only merge in the defaults if we haven't yet called setSearchParams.
+    // Once we call that we want those to take precedence, otherwise you can't
+    // remove a param with setSearchParams({}) if it has an initial value
+    getSearchParamsForLocation(location.search, hasSetSearchParamsRef.current ? null : defaultSearchParamsRef.current)
+  ), [location.search]);
+  let navigate = useNavigate();
+  let setSearchParams = reactExports.useCallback((nextInit, navigateOptions) => {
+    const newSearchParams = createSearchParams(typeof nextInit === "function" ? nextInit(searchParams) : nextInit);
+    hasSetSearchParamsRef.current = true;
+    navigate("?" + newSearchParams, navigateOptions);
+  }, [navigate, searchParams]);
+  return [searchParams, setSearchParams];
+}
+function useViewTransitionState(to, opts) {
+  if (opts === void 0) {
+    opts = {};
+  }
+  let vtContext = reactExports.useContext(ViewTransitionContext);
+  !(vtContext != null) ? invariant(false) : void 0;
+  let {
+    basename
+  } = useDataRouterContext(DataRouterHook.useViewTransitionState);
+  let path = useResolvedPath(to, {
+    relative: opts.relative
+  });
+  if (!vtContext.isTransitioning) {
+    return false;
+  }
+  let currentPath = stripBasename(vtContext.currentLocation.pathname, basename) || vtContext.currentLocation.pathname;
+  let nextPath = stripBasename(vtContext.nextLocation.pathname, basename) || vtContext.nextLocation.pathname;
+  return matchPath(path.pathname, nextPath) != null || matchPath(path.pathname, currentPath) != null;
+}
 const useAuth = () => {
   const [token, setToken2] = reactExports.useState(() => localStorage.getItem("token"));
   const [user, setUser] = reactExports.useState(() => {
@@ -12570,6 +14066,299 @@ const facultyApi = {
     return result.data ?? result;
   }
 };
+class FaceRegistrationReviewError extends Error {
+  constructor(message, status = 0) {
+    super(message);
+    this.status = status;
+    this.name = "FaceRegistrationReviewError";
+  }
+  status;
+}
+function canApproveFaceRegistration(row) {
+  return row.pipeline_version === "aligned-v3" && row.poses_count === 3;
+}
+async function faceReviewResponse(path, options = {}) {
+  const token = getToken$1(), owner = getCurrentUserId();
+  if (!token || !owner) throw new FaceRegistrationReviewError("Sign in again to review face registrations.", 401);
+  const controller = new AbortController(), abort = () => controller.abort();
+  options.signal?.addEventListener("abort", abort, { once: true });
+  if (options.signal?.aborted) controller.abort();
+  const timeout = setTimeout(abort, 15e3);
+  const sameAccount = () => getToken$1() === token && getCurrentUserId() === owner;
+  try {
+    let response;
+    try {
+      response = await fetch(`${API_URL}${path}`, { ...options, signal: controller.signal, cache: "no-store", headers: { Accept: "application/json", Authorization: `Bearer ${token}`, ...options.headers } });
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      throw new FaceRegistrationReviewError("Could not reach the server. Refresh the list before retrying; your last review may already have been saved.");
+    }
+    if (!sameAccount()) throw new FaceRegistrationReviewError("Account changed. Reopen face registrations on the correct account.");
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      throw new FaceRegistrationReviewError("The server returned an unreadable response. Refresh the list before retrying.");
+    }
+    if (!sameAccount()) throw new FaceRegistrationReviewError("Account changed. Reopen face registrations on the correct account.");
+    if (!response.ok) {
+      const details = Object.values(body.errors ?? {}).flat().join(" ");
+      throw new FaceRegistrationReviewError(details || body.message || "Could not complete this face registration review.", response.status);
+    }
+    return body;
+  } finally {
+    clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
+  }
+}
+async function listFaceRegistrations(status, search, page, signal) {
+  const params = new URLSearchParams({ search: search.trim(), page: String(Math.max(1, Math.floor(page))) });
+  if (status !== "all") params.set("status", status);
+  const body = await faceReviewResponse(`/face-registrations?${params}`, { signal });
+  if (!Array.isArray(body.data) || !body.meta || !Number.isInteger(body.meta.current_page) || !Number.isInteger(body.meta.last_page) || !Number.isInteger(body.meta.total)) throw new FaceRegistrationReviewError("The registration list could not be read. Refresh the page and try again.");
+  return body;
+}
+async function reviewFaceRegistration(row, action, reason, identityConfirmed, signal) {
+  if (!["approve", "reenroll", "archive"].includes(action)) throw new FaceRegistrationReviewError("Choose a valid review action.");
+  if (!Number.isInteger(row.student.id) || row.student.id < 1 || !Number.isInteger(row.version) || row.version < 0) throw new FaceRegistrationReviewError("This registration has changed. Refresh the list and open it again.", 409);
+  if (reason.trim().length < 3) throw new FaceRegistrationReviewError("Enter a review reason with at least three characters.");
+  if (reason.trim().length > 500) throw new FaceRegistrationReviewError("Keep the review reason within 500 characters.");
+  if (!identityConfirmed) throw new FaceRegistrationReviewError("Confirm that you verified this student’s identity before saving the review.");
+  if (action === "approve" && !canApproveFaceRegistration(row)) throw new FaceRegistrationReviewError("Older or incomplete face registrations cannot be approved. Require new scans after verifying the student.");
+  return faceReviewResponse(`/face-registrations/${row.student.id}/review`, { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, reason: reason.trim(), identity_confirmed: true, version: row.version }) });
+}
+const actionLabels = { approve: "Approve registration", reenroll: "Require new scans", archive: "Archive registration" };
+const statusLabel = (status) => status === "active" ? "Active" : "Needs review";
+function displayDate(value) {
+  if (!value) return "Not available";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Not available" : date.toLocaleString("en-PH", { timeZone: "Asia/Manila" });
+}
+function FaceRegistrationReviews() {
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const prefilledSearch = searchParams.get("search") ?? "";
+  const owner = user?.id == null ? "" : `${user.id}:${user.role}`;
+  const allowed = ["admin", "super_admin", "faculty"].includes(user?.role);
+  const [status, setStatus] = reactExports.useState(() => prefilledSearch.trim() ? "all" : "needs_review");
+  const [search, setSearch] = reactExports.useState(() => prefilledSearch), [debounced, setDebounced] = reactExports.useState(() => prefilledSearch.trim()), [page, setPage] = reactExports.useState(1);
+  const [selection, setSelection] = reactExports.useState(null);
+  const selected = selection?.owner === owner ? selection.row : null;
+  const [action, setAction] = reactExports.useState("approve"), [reason, setReason] = reactExports.useState("");
+  const [confirmed, setConfirmed] = reactExports.useState(false), [archiveConfirmed, setArchiveConfirmed] = reactExports.useState(false);
+  const [busy, setBusy] = reactExports.useState(false), [message, setMessage] = reactExports.useState(""), [error, setError] = reactExports.useState("");
+  const generation = reactExports.useRef(0), pending = reactExports.useRef(null);
+  reactExports.useEffect(() => {
+    setSearch(prefilledSearch);
+    setStatus(prefilledSearch.trim() ? "all" : "needs_review");
+    setPage(1);
+  }, [prefilledSearch]);
+  reactExports.useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebounced(search.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  reactExports.useEffect(() => {
+    generation.current++;
+    pending.current?.controller.abort();
+    pending.current = null;
+    setSelection(null);
+    setBusy(false);
+    setMessage("");
+    setError("");
+    setPage(1);
+  }, [owner]);
+  reactExports.useEffect(() => () => {
+    generation.current++;
+    pending.current?.controller.abort();
+    pending.current = null;
+  }, []);
+  const query = useQuery({ queryKey: ["face-registration-reviews", owner, status, debounced, page], queryFn: ({ signal }) => listFaceRegistrations(status, debounced, page, signal), enabled: !!owner && allowed, refetchInterval: 3e4, retry: false, gcTime: 0 });
+  const rows = query.data?.data ?? [];
+  function open(row) {
+    if (pending.current) return;
+    generation.current++;
+    setSelection({ owner, row });
+    setAction(canApproveFaceRegistration(row) ? "approve" : "reenroll");
+    setReason("");
+    setConfirmed(false);
+    setArchiveConfirmed(false);
+    setError("");
+    setMessage("");
+  }
+  function close() {
+    if (pending.current) return;
+    generation.current++;
+    setSelection(null);
+    setError("");
+  }
+  async function decide() {
+    if (!selected || pending.current || !allowed) return;
+    if (!confirmed || reason.trim().length < 3 || action !== "approve" && !archiveConfirmed) return;
+    const requestGeneration = generation.current, controller = new AbortController();
+    const operation = { generation: requestGeneration, controller };
+    pending.current = operation;
+    setBusy(true);
+    setError("");
+    try {
+      await reviewFaceRegistration(selected, action, reason, confirmed, controller.signal);
+      if (requestGeneration !== generation.current || controller.signal.aborted) return;
+      setSelection(null);
+      setMessage(action === "approve" ? "Face registration reviewed and approved." : action === "reenroll" ? "Previous face scans were archived. The student can capture new scans after identity approval." : "Face registration archived. The student record and review snapshot were retained.");
+      await query.refetch();
+    } catch (e2) {
+      if (requestGeneration !== generation.current || controller.signal.aborted) return;
+      if (e2 instanceof FaceRegistrationReviewError && e2.status === 409) {
+        setSelection(null);
+        setError(`${e2.message} The list has been refreshed. Open the student again before submitting another review.`);
+        await query.refetch();
+      } else setError(e2.message || "Could not save this review. Refresh the list and try again.");
+    } finally {
+      if (pending.current === operation) {
+        pending.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  if (!allowed) return /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "rounded-lg bg-red-50 text-red-800 p-4", children: "Your account cannot review face registrations." });
+  const canApprove = selected ? canApproveFaceRegistration(selected) : false;
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-5", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("header", { children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { className: "text-2xl font-bold text-slate-900", children: "Face registrations" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "mt-1 text-slate-600", children: [
+        "Review existing face scans and help students register again when needed. ",
+        user?.role === "faculty" ? "Only students in your active assigned classes are shown." : "Search by student name or student ID."
+      ] })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border bg-amber-50 text-amber-900 p-4", children: [
+      "Older scans cannot be converted into current scans by approving them. Verify the student, then choose ",
+      /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: "Require new scans" }),
+      " when a registration uses an older scanner."
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white border rounded-xl p-4 flex flex-wrap items-end gap-3", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "flex-1 min-w-56", children: [
+        "Search student",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input w-full mt-1", placeholder: "Name or student ID", value: search, disabled: busy, onChange: (e2) => setSearch(e2.target.value) })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
+        "Status",
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input block mt-1", value: status, disabled: busy, onChange: (e2) => {
+          setStatus(e2.target.value);
+          setPage(1);
+        }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "needs_review", children: "Needs review" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "active", children: "Active" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "all", children: "All registrations" })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy || query.isFetching, onClick: () => query.refetch(), children: query.isFetching ? "Refreshing…" : "Refresh" })
+    ] }),
+    message && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "status", className: "rounded-lg bg-emerald-50 text-emerald-800 p-3", children: message }),
+    !selected && error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "rounded-lg bg-red-50 text-red-800 p-3", children: error }),
+    query.error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "rounded-lg bg-red-50 text-red-800 p-3", children: query.error.message }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-white border rounded-xl overflow-x-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "w-full text-left", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { className: "bg-slate-900 text-white", children: /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: ["Student", "Student ID", "Status", "Scanner / scans", "Last updated (PHT)", "Action"].map((label) => /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "p-3", children: label }, label)) }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("tbody", { children: [
+        query.isLoading ? /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 6, className: "p-6", children: "Loading face registrations…" }) }) : rows.map((row) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { className: "border-b", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3 font-medium", children: row.student.name }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3", children: row.student.student_id }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3", children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `inline-block rounded-full px-3 py-1 text-sm ${row.status === "active" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`, children: statusLabel(row.status) }) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { className: "p-3", children: [
+            row.pipeline_version === "aligned-v3" ? "Current scanner" : "Older or mixed scans",
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-sm text-slate-500", children: [
+              row.poses_count,
+              " of 3 poses"
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3 text-sm", children: displayDate(row.updated_at) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3", children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy, onClick: () => open(row), children: "Review" }) })
+        ] }, row.student.id)),
+        !query.isLoading && !rows.length && !query.error && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 6, className: "p-6 text-slate-600", children: "No face registrations match these filters." }) })
+      ] })
+    ] }) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-3 justify-between items-center", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+        query.data?.meta.total ?? 0,
+        " registrations · Page ",
+        query.data?.meta.current_page ?? page,
+        " of ",
+        query.data?.meta.last_page ?? 1
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy || page <= 1 || query.isFetching, onClick: () => setPage((value) => value - 1), children: "Previous" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy || !query.data || page >= query.data.meta.last_page || query.isFetching, onClick: () => setPage((value) => value + 1), children: "Next" })
+      ] })
+    ] }),
+    selected && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "fixed inset-0 z-50 bg-black/50 p-4 flex items-center justify-center", role: "dialog", "aria-modal": "true", "aria-labelledby": "face-review-title", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { className: "bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 space-y-4", onSubmit: (event) => {
+      event.preventDefault();
+      void decide();
+    }, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("header", { className: "flex justify-between items-start gap-4", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { id: "face-review-title", className: "text-xl font-bold", children: selected.student.name }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { children: [
+            selected.student.student_id,
+            " · ",
+            statusLabel(selected.status)
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-secondary", disabled: busy, onClick: close, children: "Close" })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-lg bg-slate-50 p-3", children: [
+        selected.poses_count,
+        " of 3 poses · ",
+        selected.pipeline_version === "aligned-v3" ? "Current scanner" : "Older or mixed scans",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-sm text-slate-600", children: [
+          "Last updated: ",
+          displayDate(selected.updated_at),
+          " PHT"
+        ] })
+      ] }),
+      !canApprove && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "rounded-lg bg-amber-50 text-amber-900 p-3", children: "This registration uses older or incomplete scans. Approval cannot convert these scans. Verify the student and require new scans instead." }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("fieldset", { disabled: busy, className: "space-y-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("legend", { className: "font-semibold mb-2", children: "Review action" }),
+        ["approve", "reenroll", "archive"].map((option) => /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: `flex gap-2 items-center border rounded-lg p-3 ${option === "approve" && !canApprove ? "opacity-60" : ""}`, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "radio", name: "face-review-action", value: option, checked: action === option, disabled: option === "approve" && !canApprove, onChange: () => {
+            setAction(option);
+            setArchiveConfirmed(false);
+          } }),
+          actionLabels[option]
+        ] }, option))
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "flex gap-2 items-start", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "checkbox", className: "mt-1", checked: confirmed, disabled: busy, onChange: (e2) => setConfirmed(e2.target.checked) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "I verified this student's identity using their ID or an in-person check against their student record." })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
+        "Review reason",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("textarea", { className: "input block w-full mt-1", required: true, minLength: 3, maxLength: 500, rows: 3, value: reason, disabled: busy, onChange: (e2) => setReason(e2.target.value), placeholder: "Explain your identity check and why this action is needed" })
+      ] }),
+      action !== "approve" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: "The current face scans will be removed from attendance matching after a review snapshot is retained. The student record will remain. New scans require identity approval." }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "flex gap-2 items-start", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "checkbox", className: "mt-1", disabled: busy, checked: archiveConfirmed, onChange: (e2) => setArchiveConfirmed(e2.target.checked) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+            "I confirm that I want to ",
+            action === "reenroll" ? "require new face scans for" : "archive the current face registration of",
+            " ",
+            /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: selected.student.name }),
+            " (",
+            selected.student.student_id,
+            ")."
+          ] })
+        ] })
+      ] }),
+      error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "rounded-lg bg-red-50 text-red-800 p-3", children: error }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex justify-end gap-3", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-secondary", disabled: busy, onClick: close, children: "Cancel" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "submit", className: "btn btn-primary", disabled: busy || !confirmed || reason.trim().length < 3 || action === "approve" && !canApprove || action !== "approve" && !archiveConfirmed, children: busy ? "Saving review…" : actionLabels[action] })
+      ] })
+    ] }) })
+  ] });
+}
 const identityMethodLabel = (method) => ({ student_id: "Student ID", valid_id: "Other valid ID", faculty_attestation: "No ID · verify in person" })[method] || method;
 async function identityResponse(path, options = {}, asDocument = false) {
   const token = getToken$1();
@@ -13670,14 +15459,20 @@ function classRecordRows(students, logs) {
     return { student, log: log2, mark, status };
   }).sort((a2, b) => studentName$1(a2.student).localeCompare(studentName$1(b.student), void 0, { sensitivity: "base" }) || a2.student.student_id.localeCompare(b.student.student_id));
 }
-function normalizeSearch$1(value) {
+function classRecordCounts(rows) {
+  const counts = Object.fromEntries(attendanceStatuses.map((status) => [status, 0]));
+  counts.all = rows.length;
+  for (const row of rows) counts[row.status]++;
+  return counts;
+}
+function normalizeSearch(value) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/[,.]/g, " ").toLocaleLowerCase();
 }
 function filterClassRecordRows(rows, search, status) {
-  const words = normalizeSearch$1(search).trim().split(/\s+/).filter(Boolean);
+  const words = normalizeSearch(search).trim().split(/\s+/).filter(Boolean);
   return rows.filter((row) => {
     const { student } = row;
-    const text = normalizeSearch$1([student.student_id, student.user?.first_name, student.user?.middle_name, student.user?.last_name].filter(Boolean).join(" "));
+    const text = normalizeSearch([student.student_id, student.user?.first_name, student.user?.middle_name, student.user?.last_name].filter(Boolean).join(" "));
     return (status === "all" || row.status === status) && words.every((word) => text.includes(word));
   });
 }
@@ -13850,1502 +15645,6 @@ function ManualAttendanceModal({ session, student, log: log2, status, onClose, o
     ] })
   ] }) });
 }
-var reactDomExports = requireReactDom();
-function _extends$2() {
-  return _extends$2 = Object.assign ? Object.assign.bind() : function(n2) {
-    for (var e2 = 1; e2 < arguments.length; e2++) {
-      var t2 = arguments[e2];
-      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
-    }
-    return n2;
-  }, _extends$2.apply(null, arguments);
-}
-var Action;
-(function(Action2) {
-  Action2["Pop"] = "POP";
-  Action2["Push"] = "PUSH";
-  Action2["Replace"] = "REPLACE";
-})(Action || (Action = {}));
-const PopStateEventType = "popstate";
-function createBrowserHistory(options) {
-  if (options === void 0) {
-    options = {};
-  }
-  function createBrowserLocation(window2, globalHistory) {
-    let {
-      pathname,
-      search,
-      hash
-    } = window2.location;
-    return createLocation(
-      "",
-      {
-        pathname,
-        search,
-        hash
-      },
-      // state defaults to `null` because `window.history.state` does
-      globalHistory.state && globalHistory.state.usr || null,
-      globalHistory.state && globalHistory.state.key || "default"
-    );
-  }
-  function createBrowserHref(window2, to) {
-    return typeof to === "string" ? to : createPath(to);
-  }
-  return getUrlBasedHistory(createBrowserLocation, createBrowserHref, null, options);
-}
-function invariant(value, message) {
-  if (value === false || value === null || typeof value === "undefined") {
-    throw new Error(message);
-  }
-}
-function warning(cond, message) {
-  if (!cond) {
-    if (typeof console !== "undefined") console.warn(message);
-    try {
-      throw new Error(message);
-    } catch (e2) {
-    }
-  }
-}
-function createKey() {
-  return Math.random().toString(36).substr(2, 8);
-}
-function getHistoryState(location, index) {
-  return {
-    usr: location.state,
-    key: location.key,
-    idx: index
-  };
-}
-function createLocation(current, to, state, key) {
-  if (state === void 0) {
-    state = null;
-  }
-  let location = _extends$2({
-    pathname: typeof current === "string" ? current : current.pathname,
-    search: "",
-    hash: ""
-  }, typeof to === "string" ? parsePath(to) : to, {
-    state,
-    // TODO: This could be cleaned up.  push/replace should probably just take
-    // full Locations now and avoid the need to run through this flow at all
-    // But that's a pretty big refactor to the current test suite so going to
-    // keep as is for the time being and just let any incoming keys take precedence
-    key: to && to.key || key || createKey()
-  });
-  return location;
-}
-function createPath(_ref) {
-  let {
-    pathname = "/",
-    search = "",
-    hash = ""
-  } = _ref;
-  if (search && search !== "?") pathname += search.charAt(0) === "?" ? search : "?" + search;
-  if (hash && hash !== "#") pathname += hash.charAt(0) === "#" ? hash : "#" + hash;
-  return pathname;
-}
-function parsePath(path) {
-  let parsedPath = {};
-  if (path) {
-    let hashIndex = path.indexOf("#");
-    if (hashIndex >= 0) {
-      parsedPath.hash = path.substr(hashIndex);
-      path = path.substr(0, hashIndex);
-    }
-    let searchIndex = path.indexOf("?");
-    if (searchIndex >= 0) {
-      parsedPath.search = path.substr(searchIndex);
-      path = path.substr(0, searchIndex);
-    }
-    if (path) {
-      parsedPath.pathname = path;
-    }
-  }
-  return parsedPath;
-}
-function getUrlBasedHistory(getLocation, createHref, validateLocation, options) {
-  if (options === void 0) {
-    options = {};
-  }
-  let {
-    window: window2 = document.defaultView,
-    v5Compat = false
-  } = options;
-  let globalHistory = window2.history;
-  let action = Action.Pop;
-  let listener = null;
-  let index = getIndex();
-  if (index == null) {
-    index = 0;
-    globalHistory.replaceState(_extends$2({}, globalHistory.state, {
-      idx: index
-    }), "");
-  }
-  function getIndex() {
-    let state = globalHistory.state || {
-      idx: null
-    };
-    return state.idx;
-  }
-  function handlePop() {
-    action = Action.Pop;
-    let nextIndex = getIndex();
-    let delta = nextIndex == null ? null : nextIndex - index;
-    index = nextIndex;
-    if (listener) {
-      listener({
-        action,
-        location: history.location,
-        delta
-      });
-    }
-  }
-  function push(to, state) {
-    action = Action.Push;
-    let location = createLocation(history.location, to, state);
-    index = getIndex() + 1;
-    let historyState = getHistoryState(location, index);
-    let url = history.createHref(location);
-    try {
-      globalHistory.pushState(historyState, "", url);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "DataCloneError") {
-        throw error;
-      }
-      window2.location.assign(url);
-    }
-    if (v5Compat && listener) {
-      listener({
-        action,
-        location: history.location,
-        delta: 1
-      });
-    }
-  }
-  function replace(to, state) {
-    action = Action.Replace;
-    let location = createLocation(history.location, to, state);
-    index = getIndex();
-    let historyState = getHistoryState(location, index);
-    let url = history.createHref(location);
-    globalHistory.replaceState(historyState, "", url);
-    if (v5Compat && listener) {
-      listener({
-        action,
-        location: history.location,
-        delta: 0
-      });
-    }
-  }
-  function createURL(to) {
-    let base = window2.location.origin !== "null" ? window2.location.origin : window2.location.href;
-    let href = typeof to === "string" ? to : createPath(to);
-    href = href.replace(/ $/, "%20");
-    invariant(base, "No window.location.(origin|href) available to create URL for href: " + href);
-    return new URL(href, base);
-  }
-  let history = {
-    get action() {
-      return action;
-    },
-    get location() {
-      return getLocation(window2, globalHistory);
-    },
-    listen(fn) {
-      if (listener) {
-        throw new Error("A history only accepts one active listener");
-      }
-      window2.addEventListener(PopStateEventType, handlePop);
-      listener = fn;
-      return () => {
-        window2.removeEventListener(PopStateEventType, handlePop);
-        listener = null;
-      };
-    },
-    createHref(to) {
-      return createHref(window2, to);
-    },
-    createURL,
-    encodeLocation(to) {
-      let url = createURL(to);
-      return {
-        pathname: url.pathname,
-        search: url.search,
-        hash: url.hash
-      };
-    },
-    push,
-    replace,
-    go(n2) {
-      return globalHistory.go(n2);
-    }
-  };
-  return history;
-}
-var ResultType;
-(function(ResultType2) {
-  ResultType2["data"] = "data";
-  ResultType2["deferred"] = "deferred";
-  ResultType2["redirect"] = "redirect";
-  ResultType2["error"] = "error";
-})(ResultType || (ResultType = {}));
-function matchRoutes(routes, locationArg, basename) {
-  if (basename === void 0) {
-    basename = "/";
-  }
-  return matchRoutesImpl(routes, locationArg, basename);
-}
-function matchRoutesImpl(routes, locationArg, basename, allowPartial) {
-  let location = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
-  let pathname = stripBasename(location.pathname || "/", basename);
-  if (pathname == null) {
-    return null;
-  }
-  let branches = flattenRoutes(routes);
-  rankRouteBranches(branches);
-  let matches = null;
-  let decoded = decodePath(pathname);
-  for (let i2 = 0; matches == null && i2 < branches.length; ++i2) {
-    matches = matchRouteBranch(branches[i2], decoded);
-  }
-  return matches;
-}
-function flattenRoutes(routes, branches, parentsMeta, parentPath) {
-  if (branches === void 0) {
-    branches = [];
-  }
-  if (parentsMeta === void 0) {
-    parentsMeta = [];
-  }
-  if (parentPath === void 0) {
-    parentPath = "";
-  }
-  let flattenRoute = (route, index, relativePath) => {
-    let meta = {
-      relativePath: relativePath === void 0 ? route.path || "" : relativePath,
-      caseSensitive: route.caseSensitive === true,
-      childrenIndex: index,
-      route
-    };
-    if (meta.relativePath.startsWith("/")) {
-      invariant(meta.relativePath.startsWith(parentPath), 'Absolute route path "' + meta.relativePath + '" nested under path ' + ('"' + parentPath + '" is not valid. An absolute child route path ') + "must start with the combined path of all its parent routes.");
-      meta.relativePath = meta.relativePath.slice(parentPath.length);
-    }
-    let path = joinPaths([parentPath, meta.relativePath]);
-    let routesMeta = parentsMeta.concat(meta);
-    if (route.children && route.children.length > 0) {
-      invariant(
-        // Our types know better, but runtime JS may not!
-        // @ts-expect-error
-        route.index !== true,
-        "Index routes must not have child routes. Please remove " + ('all child routes from route path "' + path + '".')
-      );
-      flattenRoutes(route.children, branches, routesMeta, path);
-    }
-    if (route.path == null && !route.index) {
-      return;
-    }
-    branches.push({
-      path,
-      score: computeScore(path, route.index),
-      routesMeta
-    });
-  };
-  routes.forEach((route, index) => {
-    var _route$path;
-    if (route.path === "" || !((_route$path = route.path) != null && _route$path.includes("?"))) {
-      flattenRoute(route, index);
-    } else {
-      for (let exploded of explodeOptionalSegments(route.path)) {
-        flattenRoute(route, index, exploded);
-      }
-    }
-  });
-  return branches;
-}
-function explodeOptionalSegments(path) {
-  let segments = path.split("/");
-  if (segments.length === 0) return [];
-  let [first, ...rest] = segments;
-  let isOptional = first.endsWith("?");
-  let required = first.replace(/\?$/, "");
-  if (rest.length === 0) {
-    return isOptional ? [required, ""] : [required];
-  }
-  let restExploded = explodeOptionalSegments(rest.join("/"));
-  let result = [];
-  result.push(...restExploded.map((subpath) => subpath === "" ? required : [required, subpath].join("/")));
-  if (isOptional) {
-    result.push(...restExploded);
-  }
-  return result.map((exploded) => path.startsWith("/") && exploded === "" ? "/" : exploded);
-}
-function rankRouteBranches(branches) {
-  branches.sort((a2, b) => a2.score !== b.score ? b.score - a2.score : compareIndexes(a2.routesMeta.map((meta) => meta.childrenIndex), b.routesMeta.map((meta) => meta.childrenIndex)));
-}
-const paramRe = /^:[\w-]+$/;
-const dynamicSegmentValue = 3;
-const indexRouteValue = 2;
-const emptySegmentValue = 1;
-const staticSegmentValue = 10;
-const splatPenalty = -2;
-const isSplat = (s2) => s2 === "*";
-function computeScore(path, index) {
-  let segments = path.split("/");
-  let initialScore = segments.length;
-  if (segments.some(isSplat)) {
-    initialScore += splatPenalty;
-  }
-  if (index) {
-    initialScore += indexRouteValue;
-  }
-  return segments.filter((s2) => !isSplat(s2)).reduce((score, segment) => score + (paramRe.test(segment) ? dynamicSegmentValue : segment === "" ? emptySegmentValue : staticSegmentValue), initialScore);
-}
-function compareIndexes(a2, b) {
-  let siblings = a2.length === b.length && a2.slice(0, -1).every((n2, i2) => n2 === b[i2]);
-  return siblings ? (
-    // If two routes are siblings, we should try to match the earlier sibling
-    // first. This allows people to have fine-grained control over the matching
-    // behavior by simply putting routes with identical paths in the order they
-    // want them tried.
-    a2[a2.length - 1] - b[b.length - 1]
-  ) : (
-    // Otherwise, it doesn't really make sense to rank non-siblings by index,
-    // so they sort equally.
-    0
-  );
-}
-function matchRouteBranch(branch, pathname, allowPartial) {
-  let {
-    routesMeta
-  } = branch;
-  let matchedParams = {};
-  let matchedPathname = "/";
-  let matches = [];
-  for (let i2 = 0; i2 < routesMeta.length; ++i2) {
-    let meta = routesMeta[i2];
-    let end = i2 === routesMeta.length - 1;
-    let remainingPathname = matchedPathname === "/" ? pathname : pathname.slice(matchedPathname.length) || "/";
-    let match = matchPath({
-      path: meta.relativePath,
-      caseSensitive: meta.caseSensitive,
-      end
-    }, remainingPathname);
-    let route = meta.route;
-    if (!match) {
-      return null;
-    }
-    Object.assign(matchedParams, match.params);
-    matches.push({
-      // TODO: Can this as be avoided?
-      params: matchedParams,
-      pathname: joinPaths([matchedPathname, match.pathname]),
-      pathnameBase: normalizePathname(joinPaths([matchedPathname, match.pathnameBase])),
-      route
-    });
-    if (match.pathnameBase !== "/") {
-      matchedPathname = joinPaths([matchedPathname, match.pathnameBase]);
-    }
-  }
-  return matches;
-}
-function matchPath(pattern, pathname) {
-  if (typeof pattern === "string") {
-    pattern = {
-      path: pattern,
-      caseSensitive: false,
-      end: true
-    };
-  }
-  let [matcher, compiledParams] = compilePath(pattern.path, pattern.caseSensitive, pattern.end);
-  let match = pathname.match(matcher);
-  if (!match) return null;
-  let matchedPathname = match[0];
-  let pathnameBase = matchedPathname.replace(/(.)\/+$/, "$1");
-  let captureGroups = match.slice(1);
-  let params = compiledParams.reduce((memo, _ref, index) => {
-    let {
-      paramName,
-      isOptional
-    } = _ref;
-    if (paramName === "*") {
-      let splatValue = captureGroups[index] || "";
-      pathnameBase = matchedPathname.slice(0, matchedPathname.length - splatValue.length).replace(/(.)\/+$/, "$1");
-    }
-    const value = captureGroups[index];
-    if (isOptional && !value) {
-      memo[paramName] = void 0;
-    } else {
-      memo[paramName] = (value || "").replace(/%2F/g, "/");
-    }
-    return memo;
-  }, {});
-  return {
-    params,
-    pathname: matchedPathname,
-    pathnameBase,
-    pattern
-  };
-}
-function compilePath(path, caseSensitive, end) {
-  if (caseSensitive === void 0) {
-    caseSensitive = false;
-  }
-  if (end === void 0) {
-    end = true;
-  }
-  warning(path === "*" || !path.endsWith("*") || path.endsWith("/*"), 'Route path "' + path + '" will be treated as if it were ' + ('"' + path.replace(/\*$/, "/*") + '" because the `*` character must ') + "always follow a `/` in the pattern. To get rid of this warning, " + ('please change the route path to "' + path.replace(/\*$/, "/*") + '".'));
-  let params = [];
-  let regexpSource = "^" + path.replace(/\/*\*?$/, "").replace(/^\/*/, "/").replace(/[\\.*+^${}|()[\]]/g, "\\$&").replace(/\/:([\w-]+)(\?)?/g, (_2, paramName, isOptional) => {
-    params.push({
-      paramName,
-      isOptional: isOptional != null
-    });
-    return isOptional ? "/?([^\\/]+)?" : "/([^\\/]+)";
-  });
-  if (path.endsWith("*")) {
-    params.push({
-      paramName: "*"
-    });
-    regexpSource += path === "*" || path === "/*" ? "(.*)$" : "(?:\\/(.+)|\\/*)$";
-  } else if (end) {
-    regexpSource += "\\/*$";
-  } else if (path !== "" && path !== "/") {
-    regexpSource += "(?:(?=\\/|$))";
-  } else ;
-  let matcher = new RegExp(regexpSource, caseSensitive ? void 0 : "i");
-  return [matcher, params];
-}
-function decodePath(value) {
-  try {
-    return value.split("/").map((v2) => decodeURIComponent(v2).replace(/\//g, "%2F")).join("/");
-  } catch (error) {
-    warning(false, 'The URL path "' + value + '" could not be decoded because it is is a malformed URL segment. This is probably due to a bad percent ' + ("encoding (" + error + ")."));
-    return value;
-  }
-}
-function stripBasename(pathname, basename) {
-  if (basename === "/") return pathname;
-  if (!pathname.toLowerCase().startsWith(basename.toLowerCase())) {
-    return null;
-  }
-  let startIndex = basename.endsWith("/") ? basename.length - 1 : basename.length;
-  let nextChar = pathname.charAt(startIndex);
-  if (nextChar && nextChar !== "/") {
-    return null;
-  }
-  return pathname.slice(startIndex) || "/";
-}
-function resolvePath(to, fromPathname) {
-  if (fromPathname === void 0) {
-    fromPathname = "/";
-  }
-  let {
-    pathname: toPathname,
-    search = "",
-    hash = ""
-  } = typeof to === "string" ? parsePath(to) : to;
-  let pathname;
-  if (toPathname) {
-    toPathname = removeDoubleSlashes(toPathname);
-    if (toPathname.startsWith("/")) {
-      pathname = resolvePathname(toPathname.substring(1), "/");
-    } else {
-      pathname = resolvePathname(toPathname, fromPathname);
-    }
-  } else {
-    pathname = fromPathname;
-  }
-  return {
-    pathname,
-    search: normalizeSearch(search),
-    hash: normalizeHash(hash)
-  };
-}
-function resolvePathname(relativePath, fromPathname) {
-  let segments = fromPathname.replace(/\/+$/, "").split("/");
-  let relativeSegments = relativePath.split("/");
-  relativeSegments.forEach((segment) => {
-    if (segment === "..") {
-      if (segments.length > 1) segments.pop();
-    } else if (segment !== ".") {
-      segments.push(segment);
-    }
-  });
-  return segments.length > 1 ? segments.join("/") : "/";
-}
-function getInvalidPathError(char, field, dest, path) {
-  return "Cannot include a '" + char + "' character in a manually specified " + ("`to." + field + "` field [" + JSON.stringify(path) + "].  Please separate it out to the ") + ("`to." + dest + "` field. Alternatively you may provide the full path as ") + 'a string in <Link to="..."> and the router will parse it for you.';
-}
-function getPathContributingMatches(matches) {
-  return matches.filter((match, index) => index === 0 || match.route.path && match.route.path.length > 0);
-}
-function getResolveToMatches(matches, v7_relativeSplatPath) {
-  let pathMatches = getPathContributingMatches(matches);
-  if (v7_relativeSplatPath) {
-    return pathMatches.map((match, idx) => idx === pathMatches.length - 1 ? match.pathname : match.pathnameBase);
-  }
-  return pathMatches.map((match) => match.pathnameBase);
-}
-function resolveTo(toArg, routePathnames, locationPathname, isPathRelative) {
-  if (isPathRelative === void 0) {
-    isPathRelative = false;
-  }
-  let to;
-  if (typeof toArg === "string") {
-    to = parsePath(toArg);
-  } else {
-    to = _extends$2({}, toArg);
-    invariant(!to.pathname || !to.pathname.includes("?"), getInvalidPathError("?", "pathname", "search", to));
-    invariant(!to.pathname || !to.pathname.includes("#"), getInvalidPathError("#", "pathname", "hash", to));
-    invariant(!to.search || !to.search.includes("#"), getInvalidPathError("#", "search", "hash", to));
-  }
-  let isEmptyPath = toArg === "" || to.pathname === "";
-  let toPathname = isEmptyPath ? "/" : to.pathname;
-  let from;
-  if (toPathname == null) {
-    from = locationPathname;
-  } else {
-    let routePathnameIndex = routePathnames.length - 1;
-    if (!isPathRelative && toPathname.startsWith("..")) {
-      let toSegments = toPathname.split("/");
-      while (toSegments[0] === "..") {
-        toSegments.shift();
-        routePathnameIndex -= 1;
-      }
-      to.pathname = toSegments.join("/");
-    }
-    from = routePathnameIndex >= 0 ? routePathnames[routePathnameIndex] : "/";
-  }
-  let path = resolvePath(to, from);
-  let hasExplicitTrailingSlash = toPathname && toPathname !== "/" && toPathname.endsWith("/");
-  let hasCurrentTrailingSlash = (isEmptyPath || toPathname === ".") && locationPathname.endsWith("/");
-  if (!path.pathname.endsWith("/") && (hasExplicitTrailingSlash || hasCurrentTrailingSlash)) {
-    path.pathname += "/";
-  }
-  return path;
-}
-const removeDoubleSlashes = (path) => path.replace(/\/\/+/g, "/");
-const joinPaths = (paths) => removeDoubleSlashes(paths.join("/"));
-const normalizePathname = (pathname) => pathname.replace(/\/+$/, "").replace(/^\/*/, "/");
-const normalizeSearch = (search) => !search || search === "?" ? "" : search.startsWith("?") ? search : "?" + search;
-const normalizeHash = (hash) => !hash || hash === "#" ? "" : hash.startsWith("#") ? hash : "#" + hash;
-function isRouteErrorResponse(error) {
-  return error != null && typeof error.status === "number" && typeof error.statusText === "string" && typeof error.internal === "boolean" && "data" in error;
-}
-const validMutationMethodsArr = ["post", "put", "patch", "delete"];
-new Set(validMutationMethodsArr);
-const validRequestMethodsArr = ["get", ...validMutationMethodsArr];
-new Set(validRequestMethodsArr);
-function _extends$1() {
-  return _extends$1 = Object.assign ? Object.assign.bind() : function(n2) {
-    for (var e2 = 1; e2 < arguments.length; e2++) {
-      var t2 = arguments[e2];
-      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
-    }
-    return n2;
-  }, _extends$1.apply(null, arguments);
-}
-const DataRouterContext = /* @__PURE__ */ reactExports.createContext(null);
-const DataRouterStateContext = /* @__PURE__ */ reactExports.createContext(null);
-const NavigationContext = /* @__PURE__ */ reactExports.createContext(null);
-const LocationContext = /* @__PURE__ */ reactExports.createContext(null);
-const RouteContext = /* @__PURE__ */ reactExports.createContext({
-  outlet: null,
-  matches: [],
-  isDataRoute: false
-});
-const RouteErrorContext = /* @__PURE__ */ reactExports.createContext(null);
-function useHref(to, _temp) {
-  let {
-    relative
-  } = _temp === void 0 ? {} : _temp;
-  !useInRouterContext() ? invariant(false) : void 0;
-  let {
-    basename,
-    navigator: navigator2
-  } = reactExports.useContext(NavigationContext);
-  let {
-    hash,
-    pathname,
-    search
-  } = useResolvedPath(to, {
-    relative
-  });
-  let joinedPathname = pathname;
-  if (basename !== "/") {
-    joinedPathname = pathname === "/" ? basename : joinPaths([basename, pathname]);
-  }
-  return navigator2.createHref({
-    pathname: joinedPathname,
-    search,
-    hash
-  });
-}
-function useInRouterContext() {
-  return reactExports.useContext(LocationContext) != null;
-}
-function useLocation() {
-  !useInRouterContext() ? invariant(false) : void 0;
-  return reactExports.useContext(LocationContext).location;
-}
-function useIsomorphicLayoutEffect(cb) {
-  let isStatic = reactExports.useContext(NavigationContext).static;
-  if (!isStatic) {
-    reactExports.useLayoutEffect(cb);
-  }
-}
-function useNavigate() {
-  let {
-    isDataRoute
-  } = reactExports.useContext(RouteContext);
-  return isDataRoute ? useNavigateStable() : useNavigateUnstable();
-}
-function useNavigateUnstable() {
-  !useInRouterContext() ? invariant(false) : void 0;
-  let dataRouterContext = reactExports.useContext(DataRouterContext);
-  let {
-    basename,
-    future,
-    navigator: navigator2
-  } = reactExports.useContext(NavigationContext);
-  let {
-    matches
-  } = reactExports.useContext(RouteContext);
-  let {
-    pathname: locationPathname
-  } = useLocation();
-  let routePathnamesJson = JSON.stringify(getResolveToMatches(matches, future.v7_relativeSplatPath));
-  let activeRef = reactExports.useRef(false);
-  useIsomorphicLayoutEffect(() => {
-    activeRef.current = true;
-  });
-  let navigate = reactExports.useCallback(function(to, options) {
-    if (options === void 0) {
-      options = {};
-    }
-    if (!activeRef.current) return;
-    if (typeof to === "number") {
-      navigator2.go(to);
-      return;
-    }
-    let path = resolveTo(to, JSON.parse(routePathnamesJson), locationPathname, options.relative === "path");
-    if (dataRouterContext == null && basename !== "/") {
-      path.pathname = path.pathname === "/" ? basename : joinPaths([basename, path.pathname]);
-    }
-    (!!options.replace ? navigator2.replace : navigator2.push)(path, options.state, options);
-  }, [basename, navigator2, routePathnamesJson, locationPathname, dataRouterContext]);
-  return navigate;
-}
-const OutletContext = /* @__PURE__ */ reactExports.createContext(null);
-function useOutlet(context) {
-  let outlet = reactExports.useContext(RouteContext).outlet;
-  if (outlet) {
-    return /* @__PURE__ */ reactExports.createElement(OutletContext.Provider, {
-      value: context
-    }, outlet);
-  }
-  return outlet;
-}
-function useParams() {
-  let {
-    matches
-  } = reactExports.useContext(RouteContext);
-  let routeMatch = matches[matches.length - 1];
-  return routeMatch ? routeMatch.params : {};
-}
-function useResolvedPath(to, _temp2) {
-  let {
-    relative
-  } = _temp2 === void 0 ? {} : _temp2;
-  let {
-    future
-  } = reactExports.useContext(NavigationContext);
-  let {
-    matches
-  } = reactExports.useContext(RouteContext);
-  let {
-    pathname: locationPathname
-  } = useLocation();
-  let routePathnamesJson = JSON.stringify(getResolveToMatches(matches, future.v7_relativeSplatPath));
-  return reactExports.useMemo(() => resolveTo(to, JSON.parse(routePathnamesJson), locationPathname, relative === "path"), [to, routePathnamesJson, locationPathname, relative]);
-}
-function useRoutes(routes, locationArg) {
-  return useRoutesImpl(routes, locationArg);
-}
-function useRoutesImpl(routes, locationArg, dataRouterState, future) {
-  !useInRouterContext() ? invariant(false) : void 0;
-  let {
-    navigator: navigator2
-  } = reactExports.useContext(NavigationContext);
-  let {
-    matches: parentMatches
-  } = reactExports.useContext(RouteContext);
-  let routeMatch = parentMatches[parentMatches.length - 1];
-  let parentParams = routeMatch ? routeMatch.params : {};
-  routeMatch ? routeMatch.pathname : "/";
-  let parentPathnameBase = routeMatch ? routeMatch.pathnameBase : "/";
-  routeMatch && routeMatch.route;
-  let locationFromContext = useLocation();
-  let location;
-  if (locationArg) {
-    var _parsedLocationArg$pa;
-    let parsedLocationArg = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
-    !(parentPathnameBase === "/" || ((_parsedLocationArg$pa = parsedLocationArg.pathname) == null ? void 0 : _parsedLocationArg$pa.startsWith(parentPathnameBase))) ? invariant(false) : void 0;
-    location = parsedLocationArg;
-  } else {
-    location = locationFromContext;
-  }
-  let pathname = location.pathname || "/";
-  let remainingPathname = pathname;
-  if (parentPathnameBase !== "/") {
-    let parentSegments = parentPathnameBase.replace(/^\//, "").split("/");
-    let segments = pathname.replace(/^\//, "").split("/");
-    remainingPathname = "/" + segments.slice(parentSegments.length).join("/");
-  }
-  let matches = matchRoutes(routes, {
-    pathname: remainingPathname
-  });
-  let renderedMatches = _renderMatches(matches && matches.map((match) => Object.assign({}, match, {
-    params: Object.assign({}, parentParams, match.params),
-    pathname: joinPaths([
-      parentPathnameBase,
-      // Re-encode pathnames that were decoded inside matchRoutes
-      navigator2.encodeLocation ? navigator2.encodeLocation(match.pathname).pathname : match.pathname
-    ]),
-    pathnameBase: match.pathnameBase === "/" ? parentPathnameBase : joinPaths([
-      parentPathnameBase,
-      // Re-encode pathnames that were decoded inside matchRoutes
-      navigator2.encodeLocation ? navigator2.encodeLocation(match.pathnameBase).pathname : match.pathnameBase
-    ])
-  })), parentMatches, dataRouterState, future);
-  if (locationArg && renderedMatches) {
-    return /* @__PURE__ */ reactExports.createElement(LocationContext.Provider, {
-      value: {
-        location: _extends$1({
-          pathname: "/",
-          search: "",
-          hash: "",
-          state: null,
-          key: "default"
-        }, location),
-        navigationType: Action.Pop
-      }
-    }, renderedMatches);
-  }
-  return renderedMatches;
-}
-function DefaultErrorComponent() {
-  let error = useRouteError();
-  let message = isRouteErrorResponse(error) ? error.status + " " + error.statusText : error instanceof Error ? error.message : JSON.stringify(error);
-  let stack = error instanceof Error ? error.stack : null;
-  let lightgrey = "rgba(200,200,200, 0.5)";
-  let preStyles = {
-    padding: "0.5rem",
-    backgroundColor: lightgrey
-  };
-  let devInfo = null;
-  return /* @__PURE__ */ reactExports.createElement(reactExports.Fragment, null, /* @__PURE__ */ reactExports.createElement("h2", null, "Unexpected Application Error!"), /* @__PURE__ */ reactExports.createElement("h3", {
-    style: {
-      fontStyle: "italic"
-    }
-  }, message), stack ? /* @__PURE__ */ reactExports.createElement("pre", {
-    style: preStyles
-  }, stack) : null, devInfo);
-}
-const defaultErrorElement = /* @__PURE__ */ reactExports.createElement(DefaultErrorComponent, null);
-class RenderErrorBoundary extends reactExports.Component {
-  constructor(props) {
-    super(props);
-    this.state = {
-      location: props.location,
-      revalidation: props.revalidation,
-      error: props.error
-    };
-  }
-  static getDerivedStateFromError(error) {
-    return {
-      error
-    };
-  }
-  static getDerivedStateFromProps(props, state) {
-    if (state.location !== props.location || state.revalidation !== "idle" && props.revalidation === "idle") {
-      return {
-        error: props.error,
-        location: props.location,
-        revalidation: props.revalidation
-      };
-    }
-    return {
-      error: props.error !== void 0 ? props.error : state.error,
-      location: state.location,
-      revalidation: props.revalidation || state.revalidation
-    };
-  }
-  componentDidCatch(error, errorInfo) {
-    console.error("React Router caught the following error during render", error, errorInfo);
-  }
-  render() {
-    return this.state.error !== void 0 ? /* @__PURE__ */ reactExports.createElement(RouteContext.Provider, {
-      value: this.props.routeContext
-    }, /* @__PURE__ */ reactExports.createElement(RouteErrorContext.Provider, {
-      value: this.state.error,
-      children: this.props.component
-    })) : this.props.children;
-  }
-}
-function RenderedRoute(_ref) {
-  let {
-    routeContext,
-    match,
-    children
-  } = _ref;
-  let dataRouterContext = reactExports.useContext(DataRouterContext);
-  if (dataRouterContext && dataRouterContext.static && dataRouterContext.staticContext && (match.route.errorElement || match.route.ErrorBoundary)) {
-    dataRouterContext.staticContext._deepestRenderedBoundaryId = match.route.id;
-  }
-  return /* @__PURE__ */ reactExports.createElement(RouteContext.Provider, {
-    value: routeContext
-  }, children);
-}
-function _renderMatches(matches, parentMatches, dataRouterState, future) {
-  var _dataRouterState;
-  if (parentMatches === void 0) {
-    parentMatches = [];
-  }
-  if (dataRouterState === void 0) {
-    dataRouterState = null;
-  }
-  if (future === void 0) {
-    future = null;
-  }
-  if (matches == null) {
-    var _future;
-    if (!dataRouterState) {
-      return null;
-    }
-    if (dataRouterState.errors) {
-      matches = dataRouterState.matches;
-    } else if ((_future = future) != null && _future.v7_partialHydration && parentMatches.length === 0 && !dataRouterState.initialized && dataRouterState.matches.length > 0) {
-      matches = dataRouterState.matches;
-    } else {
-      return null;
-    }
-  }
-  let renderedMatches = matches;
-  let errors = (_dataRouterState = dataRouterState) == null ? void 0 : _dataRouterState.errors;
-  if (errors != null) {
-    let errorIndex = renderedMatches.findIndex((m2) => m2.route.id && (errors == null ? void 0 : errors[m2.route.id]) !== void 0);
-    !(errorIndex >= 0) ? invariant(false) : void 0;
-    renderedMatches = renderedMatches.slice(0, Math.min(renderedMatches.length, errorIndex + 1));
-  }
-  let renderFallback = false;
-  let fallbackIndex = -1;
-  if (dataRouterState && future && future.v7_partialHydration) {
-    for (let i2 = 0; i2 < renderedMatches.length; i2++) {
-      let match = renderedMatches[i2];
-      if (match.route.HydrateFallback || match.route.hydrateFallbackElement) {
-        fallbackIndex = i2;
-      }
-      if (match.route.id) {
-        let {
-          loaderData,
-          errors: errors2
-        } = dataRouterState;
-        let needsToRunLoader = match.route.loader && loaderData[match.route.id] === void 0 && (!errors2 || errors2[match.route.id] === void 0);
-        if (match.route.lazy || needsToRunLoader) {
-          renderFallback = true;
-          if (fallbackIndex >= 0) {
-            renderedMatches = renderedMatches.slice(0, fallbackIndex + 1);
-          } else {
-            renderedMatches = [renderedMatches[0]];
-          }
-          break;
-        }
-      }
-    }
-  }
-  return renderedMatches.reduceRight((outlet, match, index) => {
-    let error;
-    let shouldRenderHydrateFallback = false;
-    let errorElement = null;
-    let hydrateFallbackElement = null;
-    if (dataRouterState) {
-      error = errors && match.route.id ? errors[match.route.id] : void 0;
-      errorElement = match.route.errorElement || defaultErrorElement;
-      if (renderFallback) {
-        if (fallbackIndex < 0 && index === 0) {
-          warningOnce("route-fallback");
-          shouldRenderHydrateFallback = true;
-          hydrateFallbackElement = null;
-        } else if (fallbackIndex === index) {
-          shouldRenderHydrateFallback = true;
-          hydrateFallbackElement = match.route.hydrateFallbackElement || null;
-        }
-      }
-    }
-    let matches2 = parentMatches.concat(renderedMatches.slice(0, index + 1));
-    let getChildren = () => {
-      let children;
-      if (error) {
-        children = errorElement;
-      } else if (shouldRenderHydrateFallback) {
-        children = hydrateFallbackElement;
-      } else if (match.route.Component) {
-        children = /* @__PURE__ */ reactExports.createElement(match.route.Component, null);
-      } else if (match.route.element) {
-        children = match.route.element;
-      } else {
-        children = outlet;
-      }
-      return /* @__PURE__ */ reactExports.createElement(RenderedRoute, {
-        match,
-        routeContext: {
-          outlet,
-          matches: matches2,
-          isDataRoute: dataRouterState != null
-        },
-        children
-      });
-    };
-    return dataRouterState && (match.route.ErrorBoundary || match.route.errorElement || index === 0) ? /* @__PURE__ */ reactExports.createElement(RenderErrorBoundary, {
-      location: dataRouterState.location,
-      revalidation: dataRouterState.revalidation,
-      component: errorElement,
-      error,
-      children: getChildren(),
-      routeContext: {
-        outlet: null,
-        matches: matches2,
-        isDataRoute: true
-      }
-    }) : getChildren();
-  }, null);
-}
-var DataRouterHook$1 = /* @__PURE__ */ (function(DataRouterHook2) {
-  DataRouterHook2["UseBlocker"] = "useBlocker";
-  DataRouterHook2["UseRevalidator"] = "useRevalidator";
-  DataRouterHook2["UseNavigateStable"] = "useNavigate";
-  return DataRouterHook2;
-})(DataRouterHook$1 || {});
-var DataRouterStateHook$1 = /* @__PURE__ */ (function(DataRouterStateHook2) {
-  DataRouterStateHook2["UseBlocker"] = "useBlocker";
-  DataRouterStateHook2["UseLoaderData"] = "useLoaderData";
-  DataRouterStateHook2["UseActionData"] = "useActionData";
-  DataRouterStateHook2["UseRouteError"] = "useRouteError";
-  DataRouterStateHook2["UseNavigation"] = "useNavigation";
-  DataRouterStateHook2["UseRouteLoaderData"] = "useRouteLoaderData";
-  DataRouterStateHook2["UseMatches"] = "useMatches";
-  DataRouterStateHook2["UseRevalidator"] = "useRevalidator";
-  DataRouterStateHook2["UseNavigateStable"] = "useNavigate";
-  DataRouterStateHook2["UseRouteId"] = "useRouteId";
-  return DataRouterStateHook2;
-})(DataRouterStateHook$1 || {});
-function useDataRouterContext$1(hookName) {
-  let ctx = reactExports.useContext(DataRouterContext);
-  !ctx ? invariant(false) : void 0;
-  return ctx;
-}
-function useDataRouterState(hookName) {
-  let state = reactExports.useContext(DataRouterStateContext);
-  !state ? invariant(false) : void 0;
-  return state;
-}
-function useRouteContext(hookName) {
-  let route = reactExports.useContext(RouteContext);
-  !route ? invariant(false) : void 0;
-  return route;
-}
-function useCurrentRouteId(hookName) {
-  let route = useRouteContext();
-  let thisRoute = route.matches[route.matches.length - 1];
-  !thisRoute.route.id ? invariant(false) : void 0;
-  return thisRoute.route.id;
-}
-function useRouteError() {
-  var _state$errors;
-  let error = reactExports.useContext(RouteErrorContext);
-  let state = useDataRouterState();
-  let routeId = useCurrentRouteId();
-  if (error !== void 0) {
-    return error;
-  }
-  return (_state$errors = state.errors) == null ? void 0 : _state$errors[routeId];
-}
-function useNavigateStable() {
-  let {
-    router
-  } = useDataRouterContext$1(DataRouterHook$1.UseNavigateStable);
-  let id = useCurrentRouteId(DataRouterStateHook$1.UseNavigateStable);
-  let activeRef = reactExports.useRef(false);
-  useIsomorphicLayoutEffect(() => {
-    activeRef.current = true;
-  });
-  let navigate = reactExports.useCallback(function(to, options) {
-    if (options === void 0) {
-      options = {};
-    }
-    if (!activeRef.current) return;
-    if (typeof to === "number") {
-      router.navigate(to);
-    } else {
-      router.navigate(to, _extends$1({
-        fromRouteId: id
-      }, options));
-    }
-  }, [router, id]);
-  return navigate;
-}
-const alreadyWarned$1 = {};
-function warningOnce(key, cond, message) {
-  if (!alreadyWarned$1[key]) {
-    alreadyWarned$1[key] = true;
-  }
-}
-function logV6DeprecationWarnings(renderFuture, routerFuture) {
-  if ((renderFuture == null ? void 0 : renderFuture.v7_startTransition) === void 0) ;
-  if ((renderFuture == null ? void 0 : renderFuture.v7_relativeSplatPath) === void 0 && true) ;
-}
-function Navigate(_ref4) {
-  let {
-    to,
-    replace: replace2,
-    state,
-    relative
-  } = _ref4;
-  !useInRouterContext() ? invariant(false) : void 0;
-  let {
-    future,
-    static: isStatic
-  } = reactExports.useContext(NavigationContext);
-  let {
-    matches
-  } = reactExports.useContext(RouteContext);
-  let {
-    pathname: locationPathname
-  } = useLocation();
-  let navigate = useNavigate();
-  let path = resolveTo(to, getResolveToMatches(matches, future.v7_relativeSplatPath), locationPathname, relative === "path");
-  let jsonPath = JSON.stringify(path);
-  reactExports.useEffect(() => navigate(JSON.parse(jsonPath), {
-    replace: replace2,
-    state,
-    relative
-  }), [navigate, jsonPath, relative, replace2, state]);
-  return null;
-}
-function Outlet(props) {
-  return useOutlet(props.context);
-}
-function Route(_props) {
-  invariant(false);
-}
-function Router(_ref5) {
-  let {
-    basename: basenameProp = "/",
-    children = null,
-    location: locationProp,
-    navigationType = Action.Pop,
-    navigator: navigator2,
-    static: staticProp = false,
-    future
-  } = _ref5;
-  !!useInRouterContext() ? invariant(false) : void 0;
-  let basename = basenameProp.replace(/^\/*/, "/");
-  let navigationContext = reactExports.useMemo(() => ({
-    basename,
-    navigator: navigator2,
-    static: staticProp,
-    future: _extends$1({
-      v7_relativeSplatPath: false
-    }, future)
-  }), [basename, future, navigator2, staticProp]);
-  if (typeof locationProp === "string") {
-    locationProp = parsePath(locationProp);
-  }
-  let {
-    pathname = "/",
-    search = "",
-    hash = "",
-    state = null,
-    key = "default"
-  } = locationProp;
-  let locationContext = reactExports.useMemo(() => {
-    let trailingPathname = stripBasename(pathname, basename);
-    if (trailingPathname == null) {
-      return null;
-    }
-    return {
-      location: {
-        pathname: trailingPathname,
-        search,
-        hash,
-        state,
-        key
-      },
-      navigationType
-    };
-  }, [basename, pathname, search, hash, state, key, navigationType]);
-  if (locationContext == null) {
-    return null;
-  }
-  return /* @__PURE__ */ reactExports.createElement(NavigationContext.Provider, {
-    value: navigationContext
-  }, /* @__PURE__ */ reactExports.createElement(LocationContext.Provider, {
-    children,
-    value: locationContext
-  }));
-}
-function Routes(_ref6) {
-  let {
-    children,
-    location
-  } = _ref6;
-  return useRoutes(createRoutesFromChildren(children), location);
-}
-new Promise(() => {
-});
-function createRoutesFromChildren(children, parentPath) {
-  if (parentPath === void 0) {
-    parentPath = [];
-  }
-  let routes = [];
-  reactExports.Children.forEach(children, (element, index) => {
-    if (!/* @__PURE__ */ reactExports.isValidElement(element)) {
-      return;
-    }
-    let treePath = [...parentPath, index];
-    if (element.type === reactExports.Fragment) {
-      routes.push.apply(routes, createRoutesFromChildren(element.props.children, treePath));
-      return;
-    }
-    !(element.type === Route) ? invariant(false) : void 0;
-    !(!element.props.index || !element.props.children) ? invariant(false) : void 0;
-    let route = {
-      id: element.props.id || treePath.join("-"),
-      caseSensitive: element.props.caseSensitive,
-      element: element.props.element,
-      Component: element.props.Component,
-      index: element.props.index,
-      path: element.props.path,
-      loader: element.props.loader,
-      action: element.props.action,
-      errorElement: element.props.errorElement,
-      ErrorBoundary: element.props.ErrorBoundary,
-      hasErrorBoundary: element.props.ErrorBoundary != null || element.props.errorElement != null,
-      shouldRevalidate: element.props.shouldRevalidate,
-      handle: element.props.handle,
-      lazy: element.props.lazy
-    };
-    if (element.props.children) {
-      route.children = createRoutesFromChildren(element.props.children, treePath);
-    }
-    routes.push(route);
-  });
-  return routes;
-}
-function _extends() {
-  return _extends = Object.assign ? Object.assign.bind() : function(n2) {
-    for (var e2 = 1; e2 < arguments.length; e2++) {
-      var t2 = arguments[e2];
-      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
-    }
-    return n2;
-  }, _extends.apply(null, arguments);
-}
-function _objectWithoutPropertiesLoose(r, e2) {
-  if (null == r) return {};
-  var t2 = {};
-  for (var n2 in r) if ({}.hasOwnProperty.call(r, n2)) {
-    if (-1 !== e2.indexOf(n2)) continue;
-    t2[n2] = r[n2];
-  }
-  return t2;
-}
-function isModifiedEvent(event) {
-  return !!(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey);
-}
-function shouldProcessLinkClick(event, target) {
-  return event.button === 0 && // Ignore everything but left clicks
-  (!target || target === "_self") && // Let browser handle "target=_blank" etc.
-  !isModifiedEvent(event);
-}
-function createSearchParams(init) {
-  if (init === void 0) {
-    init = "";
-  }
-  return new URLSearchParams(typeof init === "string" || Array.isArray(init) || init instanceof URLSearchParams ? init : Object.keys(init).reduce((memo, key) => {
-    let value = init[key];
-    return memo.concat(Array.isArray(value) ? value.map((v2) => [key, v2]) : [[key, value]]);
-  }, []));
-}
-function getSearchParamsForLocation(locationSearch, defaultSearchParams) {
-  let searchParams = createSearchParams(locationSearch);
-  if (defaultSearchParams) {
-    defaultSearchParams.forEach((_2, key) => {
-      if (!searchParams.has(key)) {
-        defaultSearchParams.getAll(key).forEach((value) => {
-          searchParams.append(key, value);
-        });
-      }
-    });
-  }
-  return searchParams;
-}
-const _excluded = ["onClick", "relative", "reloadDocument", "replace", "state", "target", "to", "preventScrollReset", "viewTransition"], _excluded2 = ["aria-current", "caseSensitive", "className", "end", "style", "to", "viewTransition", "children"];
-const REACT_ROUTER_VERSION = "6";
-try {
-  window.__reactRouterVersion = REACT_ROUTER_VERSION;
-} catch (e2) {
-}
-const ViewTransitionContext = /* @__PURE__ */ reactExports.createContext({
-  isTransitioning: false
-});
-const START_TRANSITION = "startTransition";
-const startTransitionImpl = React$1[START_TRANSITION];
-function BrowserRouter(_ref4) {
-  let {
-    basename,
-    children,
-    future,
-    window: window2
-  } = _ref4;
-  let historyRef = reactExports.useRef();
-  if (historyRef.current == null) {
-    historyRef.current = createBrowserHistory({
-      window: window2,
-      v5Compat: true
-    });
-  }
-  let history = historyRef.current;
-  let [state, setStateImpl] = reactExports.useState({
-    action: history.action,
-    location: history.location
-  });
-  let {
-    v7_startTransition
-  } = future || {};
-  let setState = reactExports.useCallback((newState) => {
-    v7_startTransition && startTransitionImpl ? startTransitionImpl(() => setStateImpl(newState)) : setStateImpl(newState);
-  }, [setStateImpl, v7_startTransition]);
-  reactExports.useLayoutEffect(() => history.listen(setState), [history, setState]);
-  reactExports.useEffect(() => logV6DeprecationWarnings(future), [future]);
-  return /* @__PURE__ */ reactExports.createElement(Router, {
-    basename,
-    children,
-    location: state.location,
-    navigationType: state.action,
-    navigator: history,
-    future
-  });
-}
-const isBrowser = typeof window !== "undefined" && typeof window.document !== "undefined" && typeof window.document.createElement !== "undefined";
-const ABSOLUTE_URL_REGEX = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
-const Link = /* @__PURE__ */ reactExports.forwardRef(function LinkWithRef(_ref7, ref) {
-  let {
-    onClick,
-    relative,
-    reloadDocument,
-    replace: replace2,
-    state,
-    target,
-    to,
-    preventScrollReset,
-    viewTransition
-  } = _ref7, rest = _objectWithoutPropertiesLoose(_ref7, _excluded);
-  let {
-    basename
-  } = reactExports.useContext(NavigationContext);
-  let absoluteHref;
-  let isExternal = false;
-  if (typeof to === "string" && ABSOLUTE_URL_REGEX.test(to)) {
-    absoluteHref = to;
-    if (isBrowser) {
-      try {
-        let currentUrl = new URL(window.location.href);
-        let targetUrl = to.startsWith("//") ? new URL(currentUrl.protocol + to) : new URL(to);
-        let path = stripBasename(targetUrl.pathname, basename);
-        if (targetUrl.origin === currentUrl.origin && path != null) {
-          to = path + targetUrl.search + targetUrl.hash;
-        } else {
-          isExternal = true;
-        }
-      } catch (e2) {
-      }
-    }
-  }
-  let href = useHref(to, {
-    relative
-  });
-  let internalOnClick = useLinkClickHandler(to, {
-    replace: replace2,
-    state,
-    target,
-    preventScrollReset,
-    relative,
-    viewTransition
-  });
-  function handleClick(event) {
-    if (onClick) onClick(event);
-    if (!event.defaultPrevented) {
-      internalOnClick(event);
-    }
-  }
-  return (
-    // eslint-disable-next-line jsx-a11y/anchor-has-content
-    /* @__PURE__ */ reactExports.createElement("a", _extends({}, rest, {
-      href: absoluteHref || href,
-      onClick: isExternal || reloadDocument ? onClick : handleClick,
-      ref,
-      target
-    }))
-  );
-});
-const NavLink = /* @__PURE__ */ reactExports.forwardRef(function NavLinkWithRef(_ref8, ref) {
-  let {
-    "aria-current": ariaCurrentProp = "page",
-    caseSensitive = false,
-    className: classNameProp = "",
-    end = false,
-    style: styleProp,
-    to,
-    viewTransition,
-    children
-  } = _ref8, rest = _objectWithoutPropertiesLoose(_ref8, _excluded2);
-  let path = useResolvedPath(to, {
-    relative: rest.relative
-  });
-  let location = useLocation();
-  let routerState = reactExports.useContext(DataRouterStateContext);
-  let {
-    navigator: navigator2,
-    basename
-  } = reactExports.useContext(NavigationContext);
-  let isTransitioning = routerState != null && // Conditional usage is OK here because the usage of a data router is static
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  useViewTransitionState(path) && viewTransition === true;
-  let toPathname = navigator2.encodeLocation ? navigator2.encodeLocation(path).pathname : path.pathname;
-  let locationPathname = location.pathname;
-  let nextLocationPathname = routerState && routerState.navigation && routerState.navigation.location ? routerState.navigation.location.pathname : null;
-  if (!caseSensitive) {
-    locationPathname = locationPathname.toLowerCase();
-    nextLocationPathname = nextLocationPathname ? nextLocationPathname.toLowerCase() : null;
-    toPathname = toPathname.toLowerCase();
-  }
-  if (nextLocationPathname && basename) {
-    nextLocationPathname = stripBasename(nextLocationPathname, basename) || nextLocationPathname;
-  }
-  const endSlashPosition = toPathname !== "/" && toPathname.endsWith("/") ? toPathname.length - 1 : toPathname.length;
-  let isActive = locationPathname === toPathname || !end && locationPathname.startsWith(toPathname) && locationPathname.charAt(endSlashPosition) === "/";
-  let isPending = nextLocationPathname != null && (nextLocationPathname === toPathname || !end && nextLocationPathname.startsWith(toPathname) && nextLocationPathname.charAt(toPathname.length) === "/");
-  let renderProps = {
-    isActive,
-    isPending,
-    isTransitioning
-  };
-  let ariaCurrent = isActive ? ariaCurrentProp : void 0;
-  let className;
-  if (typeof classNameProp === "function") {
-    className = classNameProp(renderProps);
-  } else {
-    className = [classNameProp, isActive ? "active" : null, isPending ? "pending" : null, isTransitioning ? "transitioning" : null].filter(Boolean).join(" ");
-  }
-  let style = typeof styleProp === "function" ? styleProp(renderProps) : styleProp;
-  return /* @__PURE__ */ reactExports.createElement(Link, _extends({}, rest, {
-    "aria-current": ariaCurrent,
-    className,
-    ref,
-    style,
-    to,
-    viewTransition
-  }), typeof children === "function" ? children(renderProps) : children);
-});
-var DataRouterHook;
-(function(DataRouterHook2) {
-  DataRouterHook2["UseScrollRestoration"] = "useScrollRestoration";
-  DataRouterHook2["UseSubmit"] = "useSubmit";
-  DataRouterHook2["UseSubmitFetcher"] = "useSubmitFetcher";
-  DataRouterHook2["UseFetcher"] = "useFetcher";
-  DataRouterHook2["useViewTransitionState"] = "useViewTransitionState";
-})(DataRouterHook || (DataRouterHook = {}));
-var DataRouterStateHook;
-(function(DataRouterStateHook2) {
-  DataRouterStateHook2["UseFetcher"] = "useFetcher";
-  DataRouterStateHook2["UseFetchers"] = "useFetchers";
-  DataRouterStateHook2["UseScrollRestoration"] = "useScrollRestoration";
-})(DataRouterStateHook || (DataRouterStateHook = {}));
-function useDataRouterContext(hookName) {
-  let ctx = reactExports.useContext(DataRouterContext);
-  !ctx ? invariant(false) : void 0;
-  return ctx;
-}
-function useLinkClickHandler(to, _temp) {
-  let {
-    target,
-    replace: replaceProp,
-    state,
-    preventScrollReset,
-    relative,
-    viewTransition
-  } = _temp === void 0 ? {} : _temp;
-  let navigate = useNavigate();
-  let location = useLocation();
-  let path = useResolvedPath(to, {
-    relative
-  });
-  return reactExports.useCallback((event) => {
-    if (shouldProcessLinkClick(event, target)) {
-      event.preventDefault();
-      let replace2 = replaceProp !== void 0 ? replaceProp : createPath(location) === createPath(path);
-      navigate(to, {
-        replace: replace2,
-        state,
-        preventScrollReset,
-        relative,
-        viewTransition
-      });
-    }
-  }, [location, navigate, path, replaceProp, state, target, to, preventScrollReset, relative, viewTransition]);
-}
-function useSearchParams(defaultInit) {
-  let defaultSearchParamsRef = reactExports.useRef(createSearchParams(defaultInit));
-  let hasSetSearchParamsRef = reactExports.useRef(false);
-  let location = useLocation();
-  let searchParams = reactExports.useMemo(() => (
-    // Only merge in the defaults if we haven't yet called setSearchParams.
-    // Once we call that we want those to take precedence, otherwise you can't
-    // remove a param with setSearchParams({}) if it has an initial value
-    getSearchParamsForLocation(location.search, hasSetSearchParamsRef.current ? null : defaultSearchParamsRef.current)
-  ), [location.search]);
-  let navigate = useNavigate();
-  let setSearchParams = reactExports.useCallback((nextInit, navigateOptions) => {
-    const newSearchParams = createSearchParams(typeof nextInit === "function" ? nextInit(searchParams) : nextInit);
-    hasSetSearchParamsRef.current = true;
-    navigate("?" + newSearchParams, navigateOptions);
-  }, [navigate, searchParams]);
-  return [searchParams, setSearchParams];
-}
-function useViewTransitionState(to, opts) {
-  if (opts === void 0) {
-    opts = {};
-  }
-  let vtContext = reactExports.useContext(ViewTransitionContext);
-  !(vtContext != null) ? invariant(false) : void 0;
-  let {
-    basename
-  } = useDataRouterContext(DataRouterHook.useViewTransitionState);
-  let path = useResolvedPath(to, {
-    relative: opts.relative
-  });
-  if (!vtContext.isTransitioning) {
-    return false;
-  }
-  let currentPath = stripBasename(vtContext.currentLocation.pathname, basename) || vtContext.currentLocation.pathname;
-  let nextPath = stripBasename(vtContext.nextLocation.pathname, basename) || vtContext.nextLocation.pathname;
-  return matchPath(path.pathname, nextPath) != null || matchPath(path.pathname, currentPath) != null;
-}
 function DirectoryFilters({ course, section, onCourse, onSection }) {
   const query = useQuery({ queryKey: ["directory-options", getCurrentUserId()], queryFn: () => secureRequest("/directory/options"), staleTime: 0 });
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-3", children: [
@@ -15366,20 +15665,44 @@ function DirectoryFilters({ course, section, onCourse, onSection }) {
     query.error && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-secondary", onClick: () => query.refetch(), children: "Retry filters" })
   ] });
 }
-function ClassRecord({ classId }) {
+const pht = (value, options) => value ? new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", ...options }).format(new Date(value)) : "—";
+const sessionDay = (s2) => pht(s2.scheduled_start || s2.start_time, { weekday: "short", month: "short", day: "numeric" });
+const sessionHours = (s2) => `${pht(s2.scheduled_start || s2.start_time, { hour: "numeric", minute: "2-digit" })} – ${pht(s2.scheduled_end || s2.end_time, { hour: "numeric", minute: "2-digit" })}`;
+function ClassRecord({ classId, embedded = false, focusSessionId = null, focusKey = 0 }) {
   const [sessionPage, setSessionPage] = reactExports.useState(1);
+  const [focus, setFocus] = reactExports.useState(null);
   const [search, setSearch] = reactExports.useState("");
   const [statusFilter, setStatusFilter] = reactExports.useState("all");
   const params = useParams();
   const id = classId ?? Number(params.id);
   const [course, setCourse] = reactExports.useState(""), [section, setSection] = reactExports.useState(""), [session, setSession] = reactExports.useState("");
   const [editing, setEditing] = reactExports.useState(null);
-  const query = useQuery({ queryKey: ["class-record", getCurrentUserId(), id, course, section, sessionPage], enabled: !!id, queryFn: () => secureRequest(`/classes/${id}/record?course=${encodeURIComponent(course)}&section=${encodeURIComponent(section)}&session_page=${sessionPage}`), refetchInterval: 3e4 });
+  reactExports.useEffect(() => {
+    if (focusSessionId) {
+      setFocus(focusSessionId);
+      setSession(String(focusSessionId));
+    }
+  }, [focusSessionId, focusKey]);
+  const page = focus ? `session_id=${focus}` : `session_page=${sessionPage}`;
+  const query = useQuery({
+    queryKey: ["class-record", getCurrentUserId(), id, course, section, page],
+    enabled: !!id,
+    queryFn: () => secureRequest(`/classes/${id}/record?course=${encodeURIComponent(course)}&section=${encodeURIComponent(section)}&${page}`),
+    refetchInterval: 3e4
+  });
   const data = query.data?.data;
+  reactExports.useEffect(() => {
+    if (focus && data?.session_meta) {
+      setSessionPage(data.session_meta.current_page);
+      setFocus(null);
+    }
+  }, [focus, data]);
   const sessionId = Number(session || data?.sessions[0]?.id);
   const current = data?.sessions.find((s2) => s2.id === sessionId);
   const roster = current ? classRecordRows(data?.students ?? [], current.logs ?? []) : [];
+  const counts = classRecordCounts(roster);
   const visibleRows = filterClassRecordRows(roster, search, statusFilter);
+  const hasCourses = course !== "" || section !== "" || (data?.students ?? []).some((s2) => s2.course || s2.section);
   reactExports.useEffect(() => {
     setEditing(null);
   }, [id, sessionId]);
@@ -15393,122 +15716,150 @@ function ClassRecord({ classId }) {
     a2.click();
     URL.revokeObjectURL(url);
   }
+  const lastPage = data?.session_meta?.last_page ?? 1;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-4 bg-white p-5 rounded-xl border", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("h2", { className: "text-xl font-bold", children: [
+    !embedded && /* @__PURE__ */ jsxRuntimeExports.jsxs("h2", { className: "text-xl font-bold", children: [
       "Class record · ",
       data?.class.name ?? "Loading…"
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-600", children: "Assigned faculty, Admin and Super Admin · Paginated session history · Corrections require a reason" }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx(DirectoryFilters, { course, section, onCourse: setCourse, onSection: setSection }),
-    query.error && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { role: "alert", children: [
+    query.error && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { role: "alert", className: "alert alert-danger", children: [
       query.error.message,
-      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn", onClick: () => query.refetch(), children: "Retry" })
+      " ",
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-sm", onClick: () => query.refetch(), children: "Retry" })
     ] }),
+    !data && !query.error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-500", children: "Loading attendance…" }),
     data && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
-        "Session",
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input", value: sessionId || "", onChange: (e2) => setSession(e2.target.value), children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Choose session" }),
-          data.sessions.map((s2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("option", { value: s2.id, children: [
-            "#",
-            s2.id,
-            " · ",
-            s2.description || s2.component,
-            " · ",
-            phtTime(s2.scheduled_start || s2.start_time),
-            " → ",
-            phtTime(s2.scheduled_end || s2.end_time),
-            " · ",
-            s2.status === "closed" ? "Inactive" : s2.status
-          ] }, s2.id))
-        ] })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: sessionPage <= 1, onClick: () => {
-          setSession("");
-          setSessionPage((p2) => p2 - 1);
-        }, children: "Newer sessions" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: sessionPage >= (data.session_meta?.last_page ?? 1), onClick: () => {
-          setSession("");
-          setSessionPage((p2) => p2 + 1);
-        }, children: "Older sessions" })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(SessionEditor, { session: current, onSaved: () => {
-        void query.refetch();
-      } }, sessionId),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", onClick: () => query.refetch(), children: "Refresh" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", onClick: csv, disabled: !current, children: "Export filtered CSV" })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block text-sm font-medium", children: [
-          "Search student name or ID",
-          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "search", className: "input w-full", placeholder: "Search name or student ID", value: search, onChange: (e2) => setSearch(e2.target.value) })
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-sm font-semibold text-navy-900", children: "Session" }),
+          lastPage > 1 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1 text-xs", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", className: "btn btn-secondary btn-sm", disabled: sessionPage <= 1, onClick: () => {
+              setSession("");
+              setSessionPage((p2) => p2 - 1);
+            }, children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-chevron-left", "aria-hidden": "true" }),
+              " Newer"
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", className: "btn btn-secondary btn-sm", disabled: sessionPage >= lastPage, onClick: () => {
+              setSession("");
+              setSessionPage((p2) => p2 + 1);
+            }, children: [
+              "Older ",
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-chevron-right", "aria-hidden": "true" })
+            ] })
+          ] })
         ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-2 flex-wrap", role: "group", "aria-label": "Attendance status filters", children: attendanceStatuses.map((status) => /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", "aria-pressed": statusFilter === status, className: `btn ${statusFilter === status ? "btn-primary" : "btn-secondary"}`, onClick: () => setStatusFilter(status), children: [
+        data.sessions.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm text-slate-500", children: [
+          "No attendance sessions yet. Use ",
+          /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: "New session" }),
+          " above to schedule one."
+        ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-2 overflow-x-auto pb-1", role: "listbox", "aria-label": "Attendance sessions", children: data.sessions.map((s2) => {
+          const selected = s2.id === sessionId;
+          const recorded = new Set((s2.logs ?? []).map((l2) => Number(l2.student_id))).size;
+          return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+            "button",
+            {
+              type: "button",
+              role: "option",
+              "aria-selected": selected,
+              onClick: () => setSession(String(s2.id)),
+              className: `shrink-0 min-w-[150px] text-left rounded-lg border px-3 py-2 transition-colors ${selected ? "border-navy-600 bg-navy-50 ring-1 ring-navy-600" : "border-slate-200 bg-white hover:border-slate-300"}`,
+              children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "block text-sm font-semibold text-navy-900", children: sessionDay(s2) }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "block text-xs text-slate-500", children: sessionHours(s2) }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "mt-1 flex items-center gap-1.5 text-xs", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `inline-block w-2 h-2 rounded-full ${s2.status === "active" ? "bg-emerald-500" : s2.status === "cancelled" ? "bg-red-400" : "bg-slate-300"}`, "aria-hidden": "true" }),
+                  s2.status === "closed" ? "Closed" : s2.status === "active" ? "Open" : s2.status,
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-slate-400", children: [
+                    "· ",
+                    recorded,
+                    " recorded"
+                  ] })
+                ] })
+              ]
+            },
+            s2.id
+          );
+        }) })
+      ] }),
+      current && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(SessionEditor, { session: current, onSaved: () => {
+          void query.refetch();
+        } }, sessionId),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-end gap-3", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block text-sm font-medium flex-1 min-w-[220px]", children: [
+            "Search student",
+            /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "search", className: "input w-full", placeholder: "Name or student ID", value: search, onChange: (e2) => setSearch(e2.target.value) })
+          ] }),
+          hasCourses && /* @__PURE__ */ jsxRuntimeExports.jsx(DirectoryFilters, { course, section, onCourse: setCourse, onSection: setSection }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { className: "btn btn-secondary", onClick: () => query.refetch(), title: "Refresh", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-arrows-rotate", "aria-hidden": "true" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sr-only", children: "Refresh" })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { className: "btn btn-secondary", onClick: csv, children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-file-csv mr-1", "aria-hidden": "true" }),
+              "Export CSV"
+            ] })
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-2 flex-wrap", role: "group", "aria-label": "Attendance status filters", children: attendanceStatuses.filter((status) => status === "all" || status === statusFilter || counts[status] > 0).map((status) => /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", "aria-pressed": statusFilter === status, className: `btn btn-sm ${statusFilter === status ? "btn-primary" : "btn-secondary"}`, onClick: () => setStatusFilter(status), children: [
           attendanceLabel(status),
           " · ",
-          status === "all" ? roster.length : roster.filter((row) => row.status === status).length
+          counts[status]
         ] }, status)) }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm text-slate-600", role: "status", children: [
           visibleRows.length,
           " of ",
           roster.length,
-          " enrolled students shown",
+          " students",
           query.isFetching ? " · Updating…" : ""
-        ] })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "w-full text-sm", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Student" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Course / section" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Time-in · PHT" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Time-out · PHT" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Status / review" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Hours" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Action" })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "w-full text-sm", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { className: "text-left text-slate-500", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "p-2", children: "Student" }),
+            hasCourses && /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Course / section" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Time-in · PHT" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Time-out · PHT" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Status" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Hours" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "text-right p-2", children: "Action" })
+          ] }) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("tbody", { children: visibleRows.map(({ student: s2, log: l2, mark, status }) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { className: "border-b", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { className: "p-2", children: [
+              s2.user?.first_name,
+              " ",
+              s2.user?.last_name,
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-slate-500", children: s2.student_id })
+            ] }),
+            hasCourses && /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: [s2.course, s2.section].filter(Boolean).join(" / ") || "—" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
+              phtTime(l2?.check_in_at),
+              l2?.time_in_received_at && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs text-slate-500", children: [
+                "Received: ",
+                phtTime(l2.time_in_received_at)
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
+              phtTime(l2?.check_out_at),
+              l2?.time_out_received_at && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs text-slate-500", children: [
+                "Received: ",
+                phtTime(l2.time_out_received_at)
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
+              attendanceLabel(status),
+              l2 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-slate-500", children: l2.review_status === "pending" ? "Pending your review" : l2.review_status })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: !l2 ? "0" : l2.check_in_at && !l2.check_out_at ? "Waiting for time-out" : l2.review_status !== "approved" ? "0" : l2.credited_hours ?? 0 }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-2 text-right", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", className: `btn btn-sm whitespace-nowrap ${l2 ? "btn-secondary" : "btn-primary"}`, onClick: () => setEditing({ student: s2, log: l2, mark, status }), children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: `fas ${l2 ? "fa-pen" : "fa-user-check"} mr-1`, "aria-hidden": "true" }),
+              l2 ? "Correct" : "Manual attendance"
+            ] }) })
+          ] }, s2.id)) })
         ] }) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("tbody", { children: visibleRows.map(({ student: s2, log: l2, status, mark }) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { className: "border-b", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { className: "p-2", children: [
-            s2.user?.first_name,
-            " ",
-            s2.user?.last_name,
-            /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-            s2.student_id
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-            s2.course,
-            " / ",
-            s2.section
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-            phtTime(l2?.check_in_at),
-            l2?.time_in_received_at && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs text-slate-500", children: [
-              "Received: ",
-              phtTime(l2.time_in_received_at)
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-            phtTime(l2?.check_out_at),
-            l2?.time_out_received_at && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs text-slate-500", children: [
-              "Received: ",
-              phtTime(l2.time_out_received_at)
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-            attendanceLabel(status),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-slate-500", children: !l2 ? "No submission" : l2.review_status === "pending" ? "Pending faculty review" : l2.review_status })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: !l2 ? "0" : l2.check_in_at && !l2.check_out_at ? "Waiting for time-out" : l2.review_status !== "approved" ? "0 · No approved credit" : l2.credited_hours ?? 0 }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", className: `btn btn-sm whitespace-nowrap ${l2 ? "btn-secondary" : "btn-primary"}`, disabled: !current, onClick: () => setEditing({ student: s2, log: l2, status, mark }), children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: `fas ${l2 ? "fa-pen" : "fa-user-check"} mr-1`, "aria-hidden": "true" }),
-            l2 ? "Correct" : "Manual attendance"
-          ] }) })
-        ] }, s2.id)) })
-      ] }) }),
-      visibleRows.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: !current ? "Select an attendance session to view its roster." : "No students match these filters." }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-600", children: "Not recorded means no attendance submission. Confirm Absent or Excused through a recorded correction with a reason." }),
+        visibleRows.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-500", children: "No students match these filters." })
+      ] }),
       editing && current && /* @__PURE__ */ jsxRuntimeExports.jsx(ManualAttendanceModal, { session: current, student: editing.student, log: editing.log, status: editing.status, onClose: () => setEditing(null), onSaved: (msg) => {
         setEditing(null);
         zt.success(`${msg} Audit history and credited hours updated.`);
@@ -17031,6 +17382,12 @@ const Sidebar = ({
           label: "Identity Verification",
           icon: "fa-id-card",
           path: userRole === "faculty" ? "/faculty/students/identity-verification" : "/admin/students/identity-verification",
+          roles: ["super_admin", "admin", "faculty"]
+        },
+        {
+          label: "Face Registrations",
+          icon: "fa-user-check",
+          path: userRole === "faculty" ? "/faculty/students/face-registrations" : "/admin/students/face-registrations",
           roles: ["super_admin", "admin", "faculty"]
         },
         {
@@ -19566,10 +19923,25 @@ const FacultyClassDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const printRef = reactExports.useRef(null);
-  const [showStudents, setShowStudents] = reactExports.useState(true);
   const [students, setStudents] = reactExports.useState([]);
   const [selectedSession, setSelectedSession] = reactExports.useState(null);
-  const [showSessionLogsModal, setShowSessionLogsModal] = reactExports.useState(false);
+  const [tab, setTab] = reactExports.useState(
+    () => new URLSearchParams(window.location.search).get("tab") === "sessions" ? "sessions" : "attendance"
+  );
+  const selectTab = (next) => {
+    setTab(next);
+    const url = new URL(window.location.href);
+    if (next === "sessions") url.searchParams.set("tab", "sessions");
+    else url.searchParams.delete("tab");
+    window.history.replaceState(null, "", url);
+  };
+  const [showNewSession, setShowNewSession] = reactExports.useState(false);
+  const [focus, setFocus] = reactExports.useState(null);
+  const openSession = (sessionId) => {
+    setFocus({ id: sessionId, key: Date.now() });
+    selectTab("attendance");
+  };
+  const queryClient2 = useQueryClient();
   const [studentsPage, setStudentsPage] = reactExports.useState(1);
   const [studentsPerPage, setStudentsPerPage] = reactExports.useState(10);
   const [sessionsPage, setSessionsPage] = reactExports.useState(1);
@@ -19619,6 +19991,14 @@ const FacultyClassDetail = () => {
   const [isSubmitting, setIsSubmitting] = reactExports.useState(false);
   const [sessionError, setSessionError] = reactExports.useState("");
   const [isGettingLocation, setIsGettingLocation] = reactExports.useState(false);
+  reactExports.useEffect(() => {
+    if (!showNewSession) return;
+    const onKey = (e2) => {
+      if (e2.key === "Escape" && !isSubmitting) setShowNewSession(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showNewSession, isSubmitting]);
   const [sessionFormData, setSessionFormData] = reactExports.useState({
     component: classData?.component_type || "",
     section: classData?.name ? classData.name.replace("Section ", "").replace(" - 2025", "") || "" : "",
@@ -19691,9 +20071,14 @@ const FacultyClassDetail = () => {
     setIsSubmitting(true);
     try {
       const payload = { class_id: parseInt(id), ...sessionFormData, scheduled_start: starts, scheduled_end: ends };
-      await createMut.mutateAsync(payload);
-      zt.success("Attendance session scheduled successfully!");
+      const created = await createMut.mutateAsync(payload);
+      zt.success("Attendance session scheduled.");
+      setShowNewSession(false);
       refetchSessions();
+      void queryClient2.invalidateQueries({ queryKey: ["class-record"] });
+      const newId = created?.id ?? created?.data?.id;
+      if (newId) openSession(Number(newId));
+      else selectTab("attendance");
     } catch (err) {
       const message = err.message || "Failed to schedule attendance session";
       setSessionError(message);
@@ -19701,10 +20086,6 @@ const FacultyClassDetail = () => {
     } finally {
       setIsSubmitting(false);
     }
-  };
-  const handleViewSessionLogs = (session) => {
-    setSelectedSession(session);
-    setShowSessionLogsModal(true);
   };
   const getComponentLabel2 = (type) => {
     const labels = {
@@ -19751,9 +20132,6 @@ const FacultyClassDetail = () => {
       setStudentsPage(studentsPagination.currentPage);
     }
   }, [studentsPagination.currentPage, studentsPage]);
-  const goToStudentsPage = (p2) => {
-    if (p2 >= 1 && p2 <= studentsPagination.lastPage) setStudentsPage(p2);
-  };
   const sessionsPagination = reactExports.useMemo(() => {
     const total = attendanceSessions.length;
     const lastPage = Math.max(1, Math.ceil(total / sessionsPerPage));
@@ -19825,12 +20203,12 @@ const FacultyClassDetail = () => {
     ] });
   }
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-5", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 no-print", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col lg:flex-row justify-between items-start gap-3 no-print", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-3 min-w-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "button",
           {
-            className: "btn btn-secondary btn-sm",
+            className: "btn btn-secondary btn-sm mt-1",
             onClick: () => navigate("/faculty/classes"),
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-arrow-left" }),
@@ -19838,16 +20216,37 @@ const FacultyClassDetail = () => {
             ]
           }
         ),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-2xl font-bold text-navy-900", children: classData.name }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-500", children: classData.description || "No description" })
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `badge ${getComponentColor(classData.component_type)}`, children: getComponentLabel2(classData.component_type) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-users text-slate-400 mr-1", "aria-hidden": "true" }),
+              studentCount,
+              " students"
+            ] }),
+            classData.class_code && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-gold-700", children: classData.class_code }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `badge ${getStatusBadge2(classData.status)}`, children: classData.status === "active" ? "Active" : "Archived" })
+          ] }),
+          classData.description && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1 text-xs text-slate-500", children: classData.description })
         ] })
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-2", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "button",
           {
-            className: "btn btn-success btn-sm inline-flex items-center gap-1.5",
+            className: "btn btn-primary btn-sm inline-flex items-center gap-1.5",
+            onClick: () => setShowNewSession(true),
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-plus" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "New session" })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            className: "btn btn-secondary btn-sm inline-flex items-center gap-1.5",
             onClick: () => navigate(`/faculty/classes/${classData.id}/materials`),
             title: "View and manage learning materials for this class",
             children: [
@@ -19859,11 +20258,11 @@ const FacultyClassDetail = () => {
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "button",
           {
-            className: "btn btn-primary btn-sm inline-flex items-center gap-1.5",
+            className: "btn btn-secondary btn-sm inline-flex items-center gap-1.5",
             onClick: handlePrint,
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-print" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Print Class List" })
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Print class list" })
             ]
           }
         ),
@@ -19874,6 +20273,7 @@ const FacultyClassDetail = () => {
               refetch();
               refetchStudents();
               refetchSessions();
+              void queryClient2.invalidateQueries({ queryKey: ["class-record"] });
             },
             isLoading: isRefreshing,
             label: "",
@@ -19882,52 +20282,25 @@ const FacultyClassDetail = () => {
         )
       ] })
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 no-print", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white p-4 rounded-xl shadow-sm border border-slate-200", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "block text-xs text-slate-500", children: "Status" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "span",
-          {
-            className: `badge ${getStatusBadge2(classData.status)} mt-1`,
-            children: classData.status.toUpperCase()
-          }
-        )
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white p-4 rounded-xl shadow-sm border border-slate-200", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "block text-xs text-slate-500", children: "Component" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "span",
-          {
-            className: `badge ${getComponentColor(classData.component_type)} mt-1`,
-            children: getComponentLabel2(classData.component_type)
-          }
-        )
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white p-4 rounded-xl shadow-sm border border-slate-200", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "block text-xs text-slate-500", children: "Students" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-2xl font-bold text-navy-900", children: studentCount })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white p-4 rounded-xl shadow-sm border border-slate-200", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "block text-xs text-slate-500", children: "Class Code" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-lg font-mono font-bold text-gold-600", children: classData.class_code || "—" })
-      ] })
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white p-4 rounded-xl shadow-sm border border-slate-200 no-print", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("h4", { className: "font-semibold text-navy-900 mb-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-user-tie text-gold-500 mr-2" }),
-        "Instructor"
-      ] }),
-      teacherName ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-10 h-10 rounded-full bg-navy-100 flex items-center justify-center text-navy-600 font-bold", children: teacherName.charAt(0) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "font-medium text-navy-900", children: teacherName }),
-          teacherEmail && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-500", children: teacherEmail })
-        ] })
-      ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm text-amber-600", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-exclamation-triangle mr-1" }),
-        " No instructor assigned"
-      ] })
-    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "border-b border-slate-200 no-print", role: "tablist", "aria-label": "Class sections", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-6", children: [
+      ["attendance", "Attendance", "fa-user-check"],
+      ["sessions", `Sessions (${attendanceSessions.length})`, "fa-calendar-check"]
+    ].map(([key, label, icon]) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "button",
+      {
+        type: "button",
+        role: "tab",
+        "aria-selected": tab === key,
+        onClick: () => selectTab(key),
+        className: `relative pb-3 pt-1 text-sm font-medium inline-flex items-center gap-2 ${tab === key ? "text-navy-900" : "text-slate-500 hover:text-navy-700"}`,
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: `fas ${icon} text-xs`, "aria-hidden": "true" }),
+          label,
+          tab === key && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute -bottom-px left-0 right-0 h-0.5 bg-gold-500 rounded-full" })
+        ]
+      },
+      key
+    )) }) }),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "none" }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { ref: printRef, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("style", { children: `
               @media print {
@@ -20210,128 +20583,16 @@ const FacultyClassDetail = () => {
         ] })
       ] })
     ] }) }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-4 py-3 border-b border-slate-200 flex flex-wrap justify-between items-center gap-3", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("h4", { className: "font-semibold text-navy-900", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-users text-gold-500 mr-2" }),
-          "Students (",
-          studentList.length,
-          ")"
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3", children: [
-          showStudents && studentList.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            "select",
-            {
-              className: "px-3 py-1.5 border border-slate-200 rounded-lg bg-white text-sm",
-              value: studentsPerPage,
-              onChange: (e2) => setStudentsPerPage(Number(e2.target.value)),
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: 10, children: "10 per page" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: 25, children: "25 per page" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: 50, children: "50 per page" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: 100, children: "100 per page" })
-              ]
-            }
-          ),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            "button",
-            {
-              className: "text-sm text-slate-500 hover:text-navy-600",
-              onClick: () => setShowStudents(!showStudents),
-              children: [
-                showStudents ? "Hide" : "Show",
-                " List"
-              ]
-            }
-          )
-        ] })
-      ] }),
-      showStudents && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "overflow-x-auto", children: studentList.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-center py-8 text-slate-500", children: "No students enrolled yet" }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "data-table w-full", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "#" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Student" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Student ID" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Course" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Year" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Section" })
-          ] }) }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("tbody", { children: studentsPagination.data.map(
-            (student, index) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "tr",
-              {
-                className: "hover:bg-slate-50",
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "text-center", children: studentsPagination.from + index }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-                    student.user?.first_name,
-                    " ",
-                    student.user?.last_name
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "font-bold", children: student.student_id || "N/A" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: student.course || "-" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "text-center", children: student.year_level || "-" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "text-center", children: student.section || "-" })
-                ]
-              },
-              student.id || index
-            )
-          ) })
-        ] }) }),
-        studentList.length > 0 && studentsPagination.total > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col sm:flex-row justify-between items-center gap-3 px-4 py-3 border-t border-slate-200 bg-slate-50", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-sm text-slate-500", children: [
-            "Showing ",
-            studentsPagination.from,
-            " –",
-            " ",
-            studentsPagination.to,
-            " of",
-            " ",
-            studentsPagination.total,
-            " students"
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                className: "btn btn-secondary btn-sm inline-flex items-center gap-1.5",
-                onClick: () => goToStudentsPage(
-                  studentsPagination.currentPage - 1
-                ),
-                disabled: studentsPagination.currentPage <= 1,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-chevron-left" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Previous" })
-                ]
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-sm font-medium text-navy-900 px-3", children: [
-              "Page",
-              " ",
-              studentsPagination.currentPage,
-              " of",
-              " ",
-              studentsPagination.lastPage
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                className: "btn btn-secondary btn-sm inline-flex items-center gap-1.5",
-                onClick: () => goToStudentsPage(
-                  studentsPagination.currentPage + 1
-                ),
-                disabled: studentsPagination.currentPage >= studentsPagination.lastPage,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Next" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-chevron-right" })
-                ]
-              }
-            )
-          ] })
-        ] })
-      ] })
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-5 space-y-4", children: [
+    tab === "attendance" && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      ClassRecord,
+      {
+        classId: Number(id),
+        embedded: true,
+        focusSessionId: focus?.id ?? null,
+        focusKey: focus?.key ?? 0
+      }
+    ),
+    tab === "sessions" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-4", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap justify-between items-center gap-3", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("h3", { className: "font-semibold text-navy-900", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-calendar-check text-gold-500 mr-2" }),
@@ -20358,12 +20619,10 @@ const FacultyClassDetail = () => {
             "button",
             {
               className: "btn btn-primary btn-sm inline-flex items-center gap-1.5",
-              onClick: () => navigate(
-                `/faculty/attendance/create?class_id=${classData.id}`
-              ),
+              onClick: () => setShowNewSession(true),
               children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-plus" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "New Session" })
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "New session" })
               ]
             }
           )
@@ -20424,13 +20683,11 @@ const FacultyClassDetail = () => {
                   /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "text-center", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
                     "button",
                     {
-                      className: "btn btn-sm btn-info inline-flex items-center gap-1.5",
-                      onClick: () => handleViewSessionLogs(
-                        session
-                      ),
+                      className: "btn btn-sm btn-secondary inline-flex items-center gap-1.5",
+                      onClick: () => openSession(session.id),
                       children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-eye" }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "View Logs" })
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Open" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-arrow-right" })
                       ]
                     }
                   ) })
@@ -20493,358 +20750,273 @@ const FacultyClassDetail = () => {
       ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-center py-8 text-slate-500 bg-white rounded-xl border border-slate-200", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-calendar-times text-3xl text-slate-300 block mb-2" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: "No attendance sessions scheduled yet" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-400 mt-1", children: 'Click "New Session" to create one' })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white rounded-xl shadow-sm border border-slate-200 p-6", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-3 mb-4", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-10 h-10 rounded-lg bg-gold-100 flex items-center justify-center text-gold-600 flex-shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-calendar-plus text-lg" }) }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "font-medium text-navy-900", children: "Schedule Attendance Session" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm text-slate-500", children: [
-              "Create a new attendance session for",
-              " ",
-              classData.name
-            ] })
-          ] })
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: handleSessionSubmit, className: "space-y-4", children: [
-          sessionError && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "alert alert-danger", role: "alert", children: sessionError }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-4", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
-                "Component",
-                " ",
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                "select",
-                {
-                  name: "component",
-                  value: sessionFormData.component,
-                  disabled: true,
-                  className: "input bg-slate-50 cursor-not-allowed",
-                  children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "cwts", children: "CWTS" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "rotc", children: "ROTC" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "lts", children: "LTS" })
-                  ]
-                }
-              )
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
-                "Section",
-                " ",
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "input",
-                {
-                  type: "text",
-                  name: "section",
-                  value: sessionFormData.section,
-                  readOnly: true,
-                  className: "input bg-slate-50 cursor-not-allowed"
-                }
-              )
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-4", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
-                "Start Date & Time",
-                " ",
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "input",
-                {
-                  type: "datetime-local",
-                  name: "scheduled_start",
-                  value: sessionFormData.scheduled_start,
-                  onChange: (e2) => setSessionFormData({
-                    ...sessionFormData,
-                    scheduled_start: e2.target.value
-                  }),
-                  className: "input",
-                  required: true
-                }
-              )
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
-                "End Date & Time",
-                " ",
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "input",
-                {
-                  type: "datetime-local",
-                  name: "scheduled_end",
-                  value: sessionFormData.scheduled_end,
-                  onChange: (e2) => setSessionFormData({
-                    ...sessionFormData,
-                    scheduled_end: e2.target.value
-                  }),
-                  className: "input",
-                  required: true
-                }
-              )
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
-              "Quick Duration",
-              " ",
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-slate-400 ml-2", children: "(sets End time based on Start)" })
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-wrap gap-2", children: [
-              { label: "30 min", minutes: 30 },
-              { label: "1 hr", minutes: 60 },
-              { label: "1 hr 30 min", minutes: 90 },
-              { label: "2 hrs", minutes: 120 },
-              { label: "3 hrs", minutes: 180 },
-              { label: "4 hrs (Half-day)", minutes: 240 }
-            ].map((preset) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                type: "button",
-                className: "px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 hover:bg-gold-100 hover:text-gold-700 text-slate-700 transition-colors border border-slate-200",
-                onClick: () => applyDurationPreset(preset.minutes),
-                disabled: isSubmitting,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-clock mr-1" }),
-                  preset.label
-                ]
-              },
-              preset.minutes
-            )) })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "label", children: "Grace Period (minutes)" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "input",
-              {
-                type: "number",
-                name: "grace_period_minutes",
-                value: sessionFormData.grace_period_minutes,
-                onChange: (e2) => setSessionFormData({
-                  ...sessionFormData,
-                  grace_period_minutes: parseInt(e2.target.value) || 15
-                }),
-                min: "0",
-                max: "120",
-                className: "input w-32"
-              }
-            )
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "input",
-              {
-                type: "checkbox",
-                id: "require_location",
-                checked: sessionFormData.require_location,
-                onChange: (e2) => setSessionFormData({
-                  ...sessionFormData,
-                  require_location: e2.target.checked
-                }),
-                className: "w-5 h-5 accent-gold-500"
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "label",
-              {
-                htmlFor: "require_location",
-                className: "font-semibold text-navy-700",
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-map-pin text-gold-500 mr-2" }),
-                  "Require Location for Attendance"
-                ]
-              }
-            )
-          ] }),
-          sessionFormData.require_location && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-3 bg-blue-50 rounded-lg border border-blue-200 space-y-3", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              LocationPicker,
-              {
-                latitude: sessionFormData.latitude,
-                longitude: sessionFormData.longitude,
-                onLocationSelect: (lat, lng) => setSessionFormData({
-                  ...sessionFormData,
-                  latitude: lat,
-                  longitude: lng
-                }),
-                venueName: "Attendance Venue",
-                radius: sessionFormData.geofence_radius,
-                onRadiusChange: (r) => setSessionFormData({ ...sessionFormData, geofence_radius: r })
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-secondary btn-sm w-full inline-flex items-center justify-center gap-2",
-                disabled: isGettingLocation,
-                onClick: () => {
-                  if (navigator.geolocation) {
-                    setIsGettingLocation(true);
-                    navigator.geolocation.getCurrentPosition(
-                      (pos) => {
-                        setSessionFormData({
-                          ...sessionFormData,
-                          latitude: pos.coords.latitude,
-                          longitude: pos.coords.longitude
-                        });
-                        zt.success(
-                          "Location set to current position"
-                        );
-                        setIsGettingLocation(false);
-                      },
-                      () => {
-                        zt.error(
-                          "Unable to retrieve location"
-                        );
-                        setIsGettingLocation(false);
-                      },
-                      { enableHighAccuracy: true }
-                    );
-                  }
-                },
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "i",
-                    {
-                      className: `fas ${isGettingLocation ? "fa-spinner fa-spin" : "fa-location-dot"}`
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isGettingLocation ? "Getting location..." : "Use My Current Location" })
-                ]
-              }
-            )
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-3 pt-3 border-t border-slate-200", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              type: "submit",
-              className: "btn btn-primary flex-1 inline-flex items-center justify-center gap-2",
-              disabled: isSubmitting,
-              children: isSubmitting ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-spinner fa-spin" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Scheduling..." })
-              ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-calendar-check" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Schedule Session" })
-              ] })
-            }
-          ) })
-        ] })
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-400 mt-1", children: "Use “New session” to schedule one" })
       ] })
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx(ClassRecord, { classId: Number(id) }),
-    showSessionLogsModal && selectedSession && /* @__PURE__ */ jsxRuntimeExports.jsx(
+    showNewSession && /* @__PURE__ */ jsxRuntimeExports.jsx(
       "div",
       {
-        className: "modal-overlay",
-        onClick: () => setShowSessionLogsModal(false),
-        children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "div",
-          {
-            className: "modal max-w-4xl flex flex-col max-h-[90vh]",
-            onClick: (e2) => e2.stopPropagation(),
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "modal-header border-b border-slate-200 bg-white", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 min-w-0", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-lg font-semibold text-navy-900", children: "Session Attendance Logs" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-2 mt-1 text-sm text-slate-500 items-center", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono font-bold text-navy-900", children: [
-                      "Session #",
-                      selectedSession.id
-                    ] }),
-                    selectedSession.scheduled_start && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-slate-300", children: "•" }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: new Date(
-                        selectedSession.scheduled_start
-                      ).toLocaleString() })
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-slate-300", children: "•" }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(
-                      "span",
-                      {
-                        className: `badge ${selectedSession.status === "active" ? "badge-success" : "badge-secondary"}`,
-                        children: selectedSession.status === "closed" ? "INACTIVE" : selectedSession.status?.toUpperCase()
-                      }
-                    )
-                  ] })
+        className: "modal-overlay p-4",
+        onMouseDown: (e2) => e2.target === e2.currentTarget && !isSubmitting && setShowNewSession(false),
+        children: /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { role: "dialog", "aria-modal": "true", "aria-label": "Schedule attendance session", className: "modal relative", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              className: "modal-close absolute right-4 top-2 z-10",
+              "aria-label": "Close",
+              onClick: () => setShowNewSession(false),
+              disabled: isSubmitting,
+              children: "×"
+            }
+          ),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-6", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-3 mb-4", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-10 h-10 rounded-lg bg-gold-100 flex items-center justify-center text-gold-600 flex-shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-calendar-plus text-lg" }) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "font-medium text-navy-900", children: "Schedule Attendance Session" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm text-slate-500", children: [
+                  "Create a new attendance session for",
+                  " ",
+                  classData.name
+                ] })
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: handleSessionSubmit, className: "space-y-4", children: [
+              sessionError && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "alert alert-danger", role: "alert", children: sessionError }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-4", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
+                    "Component",
+                    " ",
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                    "select",
+                    {
+                      name: "component",
+                      value: sessionFormData.component,
+                      disabled: true,
+                      className: "input bg-slate-50 cursor-not-allowed",
+                      children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "cwts", children: "CWTS" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "rotc", children: "ROTC" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "lts", children: "LTS" })
+                      ]
+                    }
+                  )
                 ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
+                    "Section",
+                    " ",
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "input",
+                    {
+                      type: "text",
+                      name: "section",
+                      value: sessionFormData.section,
+                      readOnly: true,
+                      className: "input bg-slate-50 cursor-not-allowed"
+                    }
+                  )
+                ] })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-4", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
+                    "Start Date & Time",
+                    " ",
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "input",
+                    {
+                      type: "datetime-local",
+                      name: "scheduled_start",
+                      value: sessionFormData.scheduled_start,
+                      onChange: (e2) => setSessionFormData({
+                        ...sessionFormData,
+                        scheduled_start: e2.target.value
+                      }),
+                      className: "input",
+                      required: true
+                    }
+                  )
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
+                    "End Date & Time",
+                    " ",
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "input",
+                    {
+                      type: "datetime-local",
+                      name: "scheduled_end",
+                      value: sessionFormData.scheduled_end,
+                      onChange: (e2) => setSessionFormData({
+                        ...sessionFormData,
+                        scheduled_end: e2.target.value
+                      }),
+                      className: "input",
+                      required: true
+                    }
+                  )
+                ] })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "label", children: [
+                  "Quick Duration",
+                  " ",
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-slate-400 ml-2", children: "(sets End time based on Start)" })
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-wrap gap-2", children: [
+                  { label: "30 min", minutes: 30 },
+                  { label: "1 hr", minutes: 60 },
+                  { label: "1 hr 30 min", minutes: 90 },
+                  { label: "2 hrs", minutes: 120 },
+                  { label: "3 hrs", minutes: 180 },
+                  { label: "4 hrs (Half-day)", minutes: 240 }
+                ].map((preset) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
                   "button",
                   {
-                    className: "modal-close",
-                    onClick: () => setShowSessionLogsModal(false),
-                    children: "×"
+                    type: "button",
+                    className: "px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 hover:bg-gold-100 hover:text-gold-700 text-slate-700 transition-colors border border-slate-200",
+                    onClick: () => applyDurationPreset(preset.minutes),
+                    disabled: isSubmitting,
+                    children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-clock mr-1" }),
+                      preset.label
+                    ]
+                  },
+                  preset.minutes
+                )) })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "label", children: "Grace Period (minutes)" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "input",
+                  {
+                    type: "number",
+                    name: "grace_period_minutes",
+                    value: sessionFormData.grace_period_minutes,
+                    onChange: (e2) => setSessionFormData({
+                      ...sessionFormData,
+                      grace_period_minutes: parseInt(e2.target.value) || 15
+                    }),
+                    min: "0",
+                    max: "120",
+                    className: "input w-32"
                   }
                 )
               ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "modal-body flex-1 overflow-y-auto", children: selectedSession.logs && selectedSession.logs.length > 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "overflow-x-auto rounded-lg border border-slate-200", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "data-table w-full", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Student" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Student ID" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Check-in Time" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Status" })
-                ] }) }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("tbody", { children: selectedSession.logs.map(
-                  (log2) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                    "tr",
-                    {
-                      className: "hover:bg-slate-50",
-                      children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-                          log2.student?.user?.first_name,
-                          " ",
-                          log2.student?.user?.last_name
-                        ] }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "font-bold", children: log2.student?.student_id }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: log2.check_in_at ? new Date(
-                          log2.check_in_at
-                        ).toLocaleString() : "N/A" }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          "span",
-                          {
-                            className: `badge ${log2.status === "present" ? "badge-success" : log2.status === "late" ? "badge-warning" : "badge-danger"}`,
-                            children: log2.status?.toUpperCase()
-                          }
-                        ) })
-                      ]
-                    },
-                    log2.id
-                  )
-                ) })
-              ] }) }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-center py-10 text-slate-500", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-user-check text-3xl text-slate-300 block mb-2" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: "No students have checked in for this session yet" })
-              ] }) }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "modal-footer border-t border-slate-200 bg-white", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-sm text-slate-500 mr-auto", children: [
-                  "Total: ",
-                  selectedSession.logs?.length || 0,
-                  " ",
-                  "check-in",
-                  (selectedSession.logs?.length || 0) !== 1 ? "s" : ""
-                ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3", children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "button",
+                  "input",
                   {
-                    className: "btn btn-secondary",
-                    onClick: () => setShowSessionLogsModal(false),
-                    children: "Close"
+                    type: "checkbox",
+                    id: "require_location",
+                    checked: sessionFormData.require_location,
+                    onChange: (e2) => setSessionFormData({
+                      ...sessionFormData,
+                      require_location: e2.target.checked
+                    }),
+                    className: "w-5 h-5 accent-gold-500"
+                  }
+                ),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                  "label",
+                  {
+                    htmlFor: "require_location",
+                    className: "font-semibold text-navy-700",
+                    children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-map-pin text-gold-500 mr-2" }),
+                      "Require Location for Attendance"
+                    ]
                   }
                 )
-              ] })
-            ]
-          }
-        )
+              ] }),
+              sessionFormData.require_location && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-3 bg-blue-50 rounded-lg border border-blue-200 space-y-3", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  LocationPicker,
+                  {
+                    latitude: sessionFormData.latitude,
+                    longitude: sessionFormData.longitude,
+                    onLocationSelect: (lat, lng) => setSessionFormData({
+                      ...sessionFormData,
+                      latitude: lat,
+                      longitude: lng
+                    }),
+                    venueName: "Attendance Venue",
+                    radius: sessionFormData.geofence_radius,
+                    onRadiusChange: (r) => setSessionFormData({ ...sessionFormData, geofence_radius: r })
+                  }
+                ),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm w-full inline-flex items-center justify-center gap-2",
+                    disabled: isGettingLocation,
+                    onClick: () => {
+                      if (navigator.geolocation) {
+                        setIsGettingLocation(true);
+                        navigator.geolocation.getCurrentPosition(
+                          (pos) => {
+                            setSessionFormData({
+                              ...sessionFormData,
+                              latitude: pos.coords.latitude,
+                              longitude: pos.coords.longitude
+                            });
+                            zt.success(
+                              "Location set to current position"
+                            );
+                            setIsGettingLocation(false);
+                          },
+                          () => {
+                            zt.error(
+                              "Unable to retrieve location"
+                            );
+                            setIsGettingLocation(false);
+                          },
+                          { enableHighAccuracy: true }
+                        );
+                      }
+                    },
+                    children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        "i",
+                        {
+                          className: `fas ${isGettingLocation ? "fa-spinner fa-spin" : "fa-location-dot"}`
+                        }
+                      ),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isGettingLocation ? "Getting location..." : "Use My Current Location" })
+                    ]
+                  }
+                )
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-3 pt-3 border-t border-slate-200", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "button",
+                {
+                  type: "submit",
+                  className: "btn btn-primary flex-1 inline-flex items-center justify-center gap-2",
+                  disabled: isSubmitting,
+                  children: isSubmitting ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-spinner fa-spin" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Scheduling..." })
+                  ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-calendar-check" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Schedule Session" })
+                  ] })
+                }
+              ) })
+            ] })
+          ] })
+        ] })
       }
     )
   ] });
@@ -33056,7 +33228,7 @@ const Students = () => {
         return "bg-blue-500";
     }
   })();
-  const statusLabel = (s2) => {
+  const statusLabel2 = (s2) => {
     switch (s2) {
       case "pending":
         return "Queued";
@@ -33082,7 +33254,7 @@ const Students = () => {
           batch.status === "cancelled" && /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-stop-circle text-amber-500 text-lg" }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "font-semibold text-navy-900 text-sm", children: [
-              statusLabel(batch.status),
+              statusLabel2(batch.status),
               " —",
               " ",
               batch.processed_rows,
@@ -40970,14 +41142,15 @@ const SuperAdminDashboard = () => {
 };
 const studentName = (s2) => s2?.full_name || [s2?.first_name, s2?.last_name].filter(Boolean).join(" ") || `Student #${s2?.id}`;
 const FaceResetModal = ({ onClose }) => {
+  const navigate = useNavigate();
   const [query, setQuery] = reactExports.useState("");
   const [results, setResults] = reactExports.useState([]);
   const [searching, setSearching] = reactExports.useState(false);
   const [selected, setSelected] = reactExports.useState(null);
-  const [resetting, setResetting] = reactExports.useState(false);
+  const resetting = false;
   const requestId = reactExports.useRef(0);
   const close = () => {
-    if (!resetting) onClose();
+    onClose();
   };
   reactExports.useEffect(() => {
     if (selected) return;
@@ -41004,24 +41177,14 @@ const FaceResetModal = ({ onClose }) => {
     }, 350);
     return () => clearTimeout(t2);
   }, [query, selected]);
-  const handleReset = async () => {
+  const handleReset = () => {
     if (!selected) return;
-    setResetting(true);
-    try {
-      await superAdminApi.resetStudentFace(selected.id);
-      zt.success(
-        `Face reset for ${studentName(selected)}. They can register again.`
-      );
-      setResetting(false);
-      onClose();
-    } catch (err) {
-      zt.error(err.message || "Failed to reset face");
-      setResetting(false);
-    }
+    onClose();
+    navigate(`/admin/students/face-registrations?search=${encodeURIComponent(selected.student_id || "")}`);
   };
   return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "modal-overlay", onClick: close, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "modal max-w-lg", onClick: (e2) => e2.stopPropagation(), children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "modal-header", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { children: selected ? "Confirm Face Reset" : "Reset Student Face" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { children: selected ? "Review Face Registration" : "Find Student Face Registration" }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "modal-close", onClick: close, children: "×" })
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "modal-body space-y-4", children: !selected ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
@@ -41078,7 +41241,7 @@ const FaceResetModal = ({ onClose }) => {
       ] }),
       selected.has_face ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "alert alert-danger", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-exclamation-triangle mr-2" }),
-        "This permanently deletes this student's registered face data. They will need to register their face again before using face attendance."
+        "Open the review page to verify this student and record a reason before requesting new scans. A snapshot of the prior scans will be retained when you confirm the review action."
       ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "alert alert-info", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-info-circle mr-2" }),
         "This student has no registered face, so there is nothing to reset."
@@ -41101,11 +41264,8 @@ const FaceResetModal = ({ onClose }) => {
           type: "button",
           className: "btn btn-danger",
           onClick: handleReset,
-          disabled: resetting || !selected.has_face,
-          children: resetting ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-spinner fa-spin" }),
-            " Resetting..."
-          ] }) : "Reset Face"
+          disabled: resetting,
+          children: "Open Face Review"
         }
       )
     ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-secondary", onClick: close, children: "Cancel" }) })
@@ -51482,6 +51642,7 @@ const App = () => {
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { index: true, element: /* @__PURE__ */ jsxRuntimeExports.jsx(Dashboard, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "classes/:id/record", element: /* @__PURE__ */ jsxRuntimeExports.jsx(ClassRecord, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/identity-verification", element: /* @__PURE__ */ jsxRuntimeExports.jsx(IdentityReviews, {}) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/face-registrations", element: /* @__PURE__ */ jsxRuntimeExports.jsx(FaceRegistrationReviews, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               Route,
               {
@@ -51698,6 +51859,7 @@ const App = () => {
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "classes/:id/record", element: /* @__PURE__ */ jsxRuntimeExports.jsx(ClassRecord, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/identity-verification", element: /* @__PURE__ */ jsxRuntimeExports.jsx(IdentityReviews, {}) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/face-registrations", element: /* @__PURE__ */ jsxRuntimeExports.jsx(FaceRegistrationReviews, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               Route,
               {
@@ -51888,4 +52050,4 @@ startSyncEngine();
 ReactDOM.createRoot(document.getElementById("root")).render(
   /* @__PURE__ */ jsxRuntimeExports.jsx(React.StrictMode, { children: /* @__PURE__ */ jsxRuntimeExports.jsx(App, {}) })
 );
-//# sourceMappingURL=main-CVbdReyt.js.map
+//# sourceMappingURL=main-iibDe3X_.js.map

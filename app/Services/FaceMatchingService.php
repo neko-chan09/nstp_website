@@ -75,7 +75,7 @@ class FaceMatchingService
         $threshold = (float) config('face.attendance_match_threshold', .75);
         if (!is_finite($threshold) || $threshold < .75 || $threshold > 1) throw new \RuntimeException('Attendance face threshold must be between 0.75 and 1. Calibrate before changing it.');
         $stored = FaceEmbedding::where('student_id', $student->id)->get();
-        if($pipelineVersion !== 'aligned-v3' || $stored->contains(fn($row)=>($row->pipeline_version??'legacy')!=='aligned-v3')) {
+        if($pipelineVersion !== 'aligned-v3' || $stored->contains(fn($row)=>($row->pipeline_version??'legacy')!=='aligned-v3' || $row->registration_status !== 'active')) {
             throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['match'=>false,'code'=>'FACE_PIPELINE_REVIEW_REQUIRED','message'=>'Update the app and ask the office to review your face registration before taking attendance.'],409));
         }
         $poses=[];
@@ -92,7 +92,8 @@ class FaceMatchingService
         if(!is_finite($margin)||$margin<.05||$margin>1)throw new \RuntimeException('Invalid attendance identity margin.');
         $rivalScore=-1.0;$rivalId=null;
         if($result['matched']){
-            $groups=FaceEmbedding::where('student_id','!=',$student->id)->where('pipeline_version','aligned-v3')->get(['student_id','pose','embedding'])->groupBy('student_id');
+            $incompatibleOwners=FaceEmbedding::select('student_id')->where('pipeline_version','!=','aligned-v3');
+            $groups=FaceEmbedding::where('student_id','!=',$student->id)->where('pipeline_version','aligned-v3')->whereNotIn('student_id',$incompatibleOwners)->get(['student_id','pose','embedding'])->groupBy('student_id');
             foreach($groups as $owner=>$rows){
                 $refs=[];foreach($rows as $row){$vector=$row->embedding;if(isset($refs[$row->pose])||!is_array($vector)||!self::validVector($vector))throw new \RuntimeException('A registered face template needs office review.');$refs[$row->pose]=$vector;}
                 if(count($refs)!==3||array_diff(['front','left','right'],array_keys($refs)))throw new \RuntimeException('An incomplete face template needs office review.');

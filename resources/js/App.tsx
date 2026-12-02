@@ -1,3 +1,4 @@
+import FaceRegistrationReviews from "./pages/shared/FaceRegistrationReviews";
 import IdentityReviews from "./pages/shared/IdentityReviews";
 import ClassRecord from "./pages/shared/ClassRecord";
 import ChangeTemporaryPassword from "./pages/auth/ChangeTemporaryPassword";
@@ -119,6 +120,7 @@ const App: React.FC = () => {
                                         <Route index element={<Dashboard />} />
                                         <Route path="classes/:id/record" element={<ClassRecord/>}/>
                                         <Route path="students/identity-verification" element={<IdentityReviews/>}/>
+                                        <Route path="students/face-registrations" element={<FaceRegistrationReviews/>}/>
                                         <Route
                                             path="superadmin"
                                             element={userRole === "super_admin" ? <SuperAdminDashboard /> : <Navigate to="/admin" replace/>}
@@ -263,6 +265,7 @@ const App: React.FC = () => {
                                         />
                                         <Route path="classes/:id/record" element={<ClassRecord/>}/>
                                         <Route path="students/identity-verification" element={<IdentityReviews/>}/>
+                                        <Route path="students/face-registrations" element={<FaceRegistrationReviews/>}/>
                                         {/* ===== CLASSES ===== */}
                                         <Route
                                             path="classes"

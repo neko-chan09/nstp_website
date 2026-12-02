@@ -9,6 +9,7 @@ class FaceEmbedding extends Model
 {
     protected $fillable = [
         'pipeline_version',
+        'registration_status',
         'student_id',
         'pose',
         'embedding',

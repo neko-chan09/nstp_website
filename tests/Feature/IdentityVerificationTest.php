@@ -11,7 +11,7 @@ class IdentityVerificationTest extends ProjectReviewRegressionTest
 {
     protected function setUp(): void {
         parent::setUp();
-        (require database_path('migrations/2026_11_27_000001_version_face_capture_pipeline.php'))->up();
+        (require database_path('migrations/2026_11_27_000001_version_face_capture_pipeline.php'))->up();(require database_path('migrations/2026_12_02_000002_add_face_registration_reviews.php'))->up();
         (require database_path('migrations/2026_12_02_000001_create_identity_verifications_table.php'))->up();
         Storage::fake('local');
     }

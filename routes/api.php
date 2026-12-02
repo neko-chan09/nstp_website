@@ -129,6 +129,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\RequireActiveUser::class
     Route::get('/identity-verifications', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'index'])->middleware(RequireRoles::class . ':faculty,admin,super_admin');
     Route::get('/identity-verifications/{id}/document', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'document'])->whereNumber('id');
     Route::post('/identity-verifications/{id}/review', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'review'])->whereNumber('id')->middleware(RequireRoles::class . ':faculty,admin,super_admin');
+    Route::get('/face-registrations', [\App\Http\Controllers\API\Shared\FaceRegistrationReviewController::class, 'index'])->middleware(RequireRoles::class . ':faculty,admin,super_admin');
+    Route::post('/face-registrations/{studentId}/review', [\App\Http\Controllers\API\Shared\FaceRegistrationReviewController::class, 'review'])->whereNumber('studentId')->middleware([RequireRoles::class . ':faculty,admin,super_admin', 'throttle:20,1']);
 
     // ============================================================
     // SELF-SERVICE PROFILE (Web + Mobile)

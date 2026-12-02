@@ -7,6 +7,7 @@ import { superAdminApi } from "../../../services/api";
 import RefreshButton from "../../components/common/RefreshButton";
 import DashboardScheduleView from "../../components/common/DashboardScheduleView";
 import toast from "react-hot-toast";
+import {useNavigate} from 'react-router-dom';
 
 // ============================================================
 // TYPES
@@ -1090,11 +1091,12 @@ const studentName = (s: any): string =>
   `Student #${s?.id}`;
 
 const FaceResetModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const navigate=useNavigate();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<any[]>([]);
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState<any | null>(null);
-  const [resetting, setResetting] = useState(false);
+  const resetting=false;
   const requestId = useRef(0);
 
   const close = () => {
@@ -1130,27 +1132,17 @@ const FaceResetModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     return () => clearTimeout(t);
   }, [query, selected]);
 
-  const handleReset = async () => {
+  const handleReset = () => {
     if (!selected) return;
-    setResetting(true);
-    try {
-      await superAdminApi.resetStudentFace(selected.id);
-      toast.success(
-        `Face reset for ${studentName(selected)}. They can register again.`,
-      );
-      setResetting(false);
-      onClose();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to reset face");
-      setResetting(false);
-    }
+    onClose();
+    navigate(`/admin/students/face-registrations?search=${encodeURIComponent(selected.student_id||'')}`);
   };
 
   return (
     <div className="modal-overlay" onClick={close}>
       <div className="modal max-w-lg" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>{selected ? "Confirm Face Reset" : "Reset Student Face"}</h3>
+          <h3>{selected ? "Review Face Registration" : "Find Student Face Registration"}</h3>
           <button className="modal-close" onClick={close}>
             ×
           </button>
@@ -1232,9 +1224,9 @@ const FaceResetModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               {selected.has_face ? (
                 <div className="alert alert-danger">
                   <i className="fas fa-exclamation-triangle mr-2" />
-                  This permanently deletes this student's registered face data.
-                  They will need to register their face again before using face
-                  attendance.
+                  Open the review page to verify this student and record a reason
+                  before requesting new scans. A snapshot of the prior scans will
+                  be retained when you confirm the review action.
                 </div>
               ) : (
                 <div className="alert alert-info">
@@ -1262,14 +1254,14 @@ const FaceResetModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 type="button"
                 className="btn btn-danger"
                 onClick={handleReset}
-                disabled={resetting || !selected.has_face}
+                disabled={resetting}
               >
                 {resetting ? (
                   <>
                     <i className="fas fa-spinner fa-spin" /> Resetting...
                   </>
                 ) : (
-                  "Reset Face"
+                  "Open Face Review"
                 )}
               </button>
             </>

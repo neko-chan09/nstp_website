@@ -54,7 +54,7 @@ export default defineConfig({
                 ],
                 runtimeCaching: [
                     {
-                        urlPattern: ({ url }) => /\/api\/(?:identity-verifications(?:\/\d+(?:\/document)?)?|student\/identity-verification)$/.test(url.pathname),
+                        urlPattern: ({ url }) => /\/api\/(?:identity-verifications(?:\/\d+(?:\/document)?)?|face-registrations(?:\/\d+\/review)?|student\/identity-verification)$/.test(url.pathname),
                         handler: 'NetworkOnly',
                     },
                     {

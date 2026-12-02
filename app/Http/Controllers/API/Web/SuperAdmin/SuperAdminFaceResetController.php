@@ -7,7 +7,6 @@ use App\Http\Controllers\Controller;
 use App\Models\FaceEmbedding;
 use App\Models\Student;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 
 class SuperAdminFaceResetController extends Controller
 {
@@ -48,6 +47,7 @@ class SuperAdminFaceResetController extends Controller
             'course' => $s->course ?? null,
             'component' => $s->nstp_component ?? $s->component ?? null,
             'has_face' => ($withFace[$s->id] ?? 0) >= 3,
+            'face_registration_version' => (int) $s->face_registration_version,
         ])->values();
 
         return response()->json(['success' => true, 'data' => $data]);
@@ -60,18 +60,10 @@ class SuperAdminFaceResetController extends Controller
     {
         $this->authorizeSuperAdmin($request);
 
-        $deleted = FaceEmbedding::where('student_id', $student->id)->delete();
-
-        Log::info('face_embeddings.admin_reset', [
-            'student_id' => $student->id,
-            'by_user_id' => $request->user()->id,
-            'rows_deleted' => $deleted,
-        ]);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Face registration reset. The student can register once again.',
-        ]);
+        $request->merge(['action' => 'reenroll']);
+        return app(\App\Http\Controllers\API\Shared\FaceRegistrationReviewController::class)->review(
+            $request, $student->id, app(\App\Services\FaceRegistrationReview::class)
+        );
     }
 
     /** Destructive action: only super admins (routes only have auth:sanctum). */
