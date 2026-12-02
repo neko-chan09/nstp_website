@@ -218,6 +218,8 @@
     --font-inter: "Inter", sans-serif;
     --color-navy-50: #f0f4f8;
     --color-navy-100: #d9e2ec;
+    --color-navy-200: #b3c5d9;
+    --color-navy-300: #8da8c6;
     --color-navy-600: #1b2a4a;
     --color-navy-700: #16223b;
     --color-navy-800: #11192d;
@@ -1603,6 +1605,10 @@
     height: 100%;
   }
 
+  .h-px {
+    height: 1px;
+  }
+
   .max-h-0 {
     max-height: 0;
   }
@@ -2199,6 +2205,10 @@
     align-self: center;
   }
 
+  .self-start {
+    align-self: flex-start;
+  }
+
   .self-stretch {
     align-self: stretch;
   }
@@ -2296,6 +2306,11 @@
   .border-4 {
     border-style: var(--tw-border-style);
     border-width: 4px;
+  }
+
+  .border-\[3px\] {
+    border-style: var(--tw-border-style);
+    border-width: 3px;
   }
 
   .border-t {
@@ -2424,6 +2439,10 @@
     border-color: var(--color-green-200);
   }
 
+  .border-navy-200 {
+    border-color: var(--color-navy-200);
+  }
+
   .border-navy-600 {
     border-color: var(--color-navy-600);
   }
@@ -2536,6 +2555,10 @@
 
   .border-yellow-300 {
     border-color: var(--color-yellow-300);
+  }
+
+  .border-t-navy-600 {
+    border-top-color: var(--color-navy-600);
   }
 
   .border-t-white {
@@ -4090,6 +4113,10 @@
       }
     }
 
+    .hover\:border-navy-300:hover {
+      border-color: var(--color-navy-300);
+    }
+
     .hover\:border-slate-300:hover {
       border-color: var(--color-slate-300);
     }
@@ -4572,6 +4599,18 @@
 
     .xl\:grid-cols-5 {
       grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+
+    .xl\:flex-row {
+      flex-direction: row;
+    }
+
+    .xl\:items-center {
+      align-items: center;
+    }
+
+    .xl\:self-auto {
+      align-self: auto;
     }
   }
 
