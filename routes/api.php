@@ -120,6 +120,12 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\RequireActiveUser::class
     Route::post('/change-password', [AuthController::class, 'changePassword']);
     Route::post('/change-password-first-login', [AuthController::class, 'changePasswordFirstLogin']);
 
+    Route::get('/student/identity-verification', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'mine'])->middleware('student');
+    Route::post('/student/identity-verification', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'submit'])->middleware(['student', 'throttle:10,1']);
+    Route::get('/identity-verifications', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'index'])->middleware(RequireRoles::class . ':faculty,admin,super_admin');
+    Route::get('/identity-verifications/{id}/document', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'document'])->whereNumber('id');
+    Route::post('/identity-verifications/{id}/review', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'review'])->whereNumber('id')->middleware(RequireRoles::class . ':faculty,admin,super_admin');
+
     // ============================================================
     // SELF-SERVICE PROFILE (Web + Mobile)
     // ============================================================

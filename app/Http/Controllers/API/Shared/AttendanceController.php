@@ -457,7 +457,7 @@ class AttendanceController extends Controller
             'client_id' => 'nullable|string|max:100',
             'embedding' => "required|array|size:{$size}",
             'embedding.*' => 'numeric',
-            'pipeline_version' => 'sometimes|string|in:legacy,aligned-v2',
+            'pipeline_version' => 'sometimes|string|in:legacy,aligned-v3',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'accuracy' => 'nullable|numeric|min:0',
@@ -629,6 +629,8 @@ class AttendanceController extends Controller
         if ($existing && ($event==='time_in'||$existing->check_out_at)) {
             return response()->json([
                 'match' => true,
+                'verified' => true,
+                'verification_policy' => \App\Services\FaceMatchingService::POLICY,
                 'message' => $event==='time_out'?'Time-out already recorded':'Already checked in',
                 'confidence' => $result['similarity'],
                 'data' => $existing->load('student.user'),
@@ -699,6 +701,8 @@ class AttendanceController extends Controller
 
         return response()->json([
             'match' => true,
+            'verified' => true,
+            'verification_policy' => \App\Services\FaceMatchingService::POLICY,
             'message' => $log->review_status==='pending' ? 'Saved. Pending faculty approval.' : ($event==='time_out'?'Time out saved.':'Time in saved. Time-out opens at the scheduled session end.'),
             'confidence' => $result['similarity'],
             'data' => $log->load('student.user'),

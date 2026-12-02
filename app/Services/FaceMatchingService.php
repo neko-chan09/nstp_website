@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Log;
 
 class FaceMatchingService
 {
+    public const POLICY = 'identity-margin-v1';
     public static function validVector(array $vector): bool
     {
         if (count($vector) !== (int) config('face.embedding_size', 192)) return false;
@@ -74,7 +75,7 @@ class FaceMatchingService
         $threshold = (float) config('face.attendance_match_threshold', .75);
         if (!is_finite($threshold) || $threshold < .75 || $threshold > 1) throw new \RuntimeException('Attendance face threshold must be between 0.75 and 1. Calibrate before changing it.');
         $stored = FaceEmbedding::where('student_id', $student->id)->get();
-        if($pipelineVersion !== 'aligned-v2' || $stored->contains(fn($row)=>($row->pipeline_version??'legacy')!=='aligned-v2')) {
+        if($pipelineVersion !== 'aligned-v3' || $stored->contains(fn($row)=>($row->pipeline_version??'legacy')!=='aligned-v3')) {
             throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['match'=>false,'code'=>'FACE_PIPELINE_REVIEW_REQUIRED','message'=>'Update the app and ask the office to review your face registration before taking attendance.'],409));
         }
         $poses=[];
@@ -86,13 +87,29 @@ class FaceMatchingService
         $live=$this->l2Normalize($liveEmbedding);$scores=[];
         foreach(['front','left','right'] as $pose)$scores[$pose]=$this->cosineSimilarity($live,$this->l2Normalize($poses[$pose]));
         $result=$this->decision($scores,$threshold);
-        Log::info('face.attendance_decision',['student_id'=>$student->id,'pipeline_version'=>$pipelineVersion,'scores'=>array_map(fn($v)=>round($v,4),$scores),'similarity'=>$result['similarity'],'threshold'=>$threshold,'matched'=>$result['matched']]);
+        // Reject a probe that is too close to another compatible enrolled identity.
+        $margin=(float)config('face.attendance_identity_margin',.05);
+        if(!is_finite($margin)||$margin<.05||$margin>1)throw new \RuntimeException('Invalid attendance identity margin.');
+        $rivalScore=-1.0;$rivalId=null;
+        if($result['matched']){
+            $groups=FaceEmbedding::where('student_id','!=',$student->id)->where('pipeline_version','aligned-v3')->get(['student_id','pose','embedding'])->groupBy('student_id');
+            foreach($groups as $owner=>$rows){
+                $refs=[];foreach($rows as $row){$vector=$row->embedding;if(isset($refs[$row->pose])||!is_array($vector)||!self::validVector($vector))throw new \RuntimeException('A registered face template needs office review.');$refs[$row->pose]=$vector;}
+                if(count($refs)!==3||array_diff(['front','left','right'],array_keys($refs)))throw new \RuntimeException('An incomplete face template needs office review.');
+                $other=[];foreach(['front','left','right'] as $pose)$other[$pose]=$this->cosineSimilarity($live,$this->l2Normalize($refs[$pose]));
+                $candidate=$this->decision($other,$threshold)['similarity'];
+                if($candidate>$rivalScore){$rivalScore=$candidate;$rivalId=$owner;}
+            }
+            if($rivalId!==null&&$result['similarity']-$rivalScore<$margin)$result['matched']=false;
+        }
+        $result['identity_margin']=$margin;$result['closest_other_similarity']=$rivalId!==null?$rivalScore:null;
+        Log::info('face.attendance_decision',['student_id'=>$student->id,'pipeline_version'=>$pipelineVersion,'scores'=>array_map(fn($v)=>round($v,4),$scores),'similarity'=>$result['similarity'],'threshold'=>$threshold,'matched'=>$result['matched'],'identity_margin'=>$margin,'closest_other_similarity'=>$result['closest_other_similarity']]);
         return $result;
     }
     /** A frontal probe must match front AND at least one independent side reference. */
     private function decision(array $scores,float $threshold):array {
         $values=array_values($scores);sort($values,SORT_NUMERIC);$median=count($values)===3?$values[1]:-1.0;
         $matched=count($values)===3 && is_finite($median) && ($scores['front']??-1)>=$threshold && $median>=$threshold;
-        return ['matched'=>$matched,'similarity'=>$median,'threshold'=>$threshold,'pose'=>count($values)===3?'front':null,'best_pose'=>count($values)===3?'front':null];
+        return ['matched'=>$matched,'similarity'=>count($values)===3?min($scores['front'],$median):-1.0,'threshold'=>$threshold,'pose'=>count($values)===3?'front':null,'best_pose'=>count($values)===3?'front':null];
     }
 }

@@ -54,6 +54,10 @@ export default defineConfig({
                 ],
                 runtimeCaching: [
                     {
+                        urlPattern: ({ url }) => /\/api\/(?:identity-verifications(?:\/\d+(?:\/document)?)?|student\/identity-verification)$/.test(url.pathname),
+                        handler: 'NetworkOnly',
+                    },
+                    {
                         urlPattern: ({ url, request }) => request.method === 'GET' && /\/api\/activities(?:\/\d+)?$/.test(url.pathname),
                         handler: 'NetworkOnly',
                     },

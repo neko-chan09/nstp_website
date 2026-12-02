@@ -7008,4267 +7008,6 @@ function requireClient() {
 }
 var clientExports = requireClient();
 const ReactDOM = /* @__PURE__ */ getDefaultExportFromCjs(clientExports);
-const getToken$1 = () => localStorage.getItem("token") || localStorage.getItem("nstp_token");
-const setToken = (token) => {
-  localStorage.setItem("token", token);
-  localStorage.setItem("nstp_token", token);
-};
-const removeToken = () => {
-  localStorage.removeItem("token");
-  localStorage.removeItem("nstp_token");
-  localStorage.removeItem("user");
-  localStorage.removeItem("nstp_user");
-};
-function getCurrentUserId() {
-  try {
-    const raw = localStorage.getItem("user") || localStorage.getItem("nstp_user");
-    const user = raw ? JSON.parse(raw) : null;
-    return user?.id == null ? null : String(user.id);
-  } catch {
-    return null;
-  }
-}
-const instanceOfAny = (object, constructors) => constructors.some((c2) => object instanceof c2);
-let idbProxyableTypes;
-let cursorAdvanceMethods;
-function getIdbProxyableTypes() {
-  return idbProxyableTypes || (idbProxyableTypes = [
-    IDBIndex,
-    IDBObjectStore,
-    IDBCursor,
-    IDBDatabase,
-    IDBTransaction
-  ]);
-}
-function getCursorAdvanceMethods() {
-  return cursorAdvanceMethods || (cursorAdvanceMethods = ["advance", "continue", "continuePrimaryKey"].map((method) => IDBCursor.prototype[method]));
-}
-const transactionDoneMap = /* @__PURE__ */ new WeakMap();
-const transformCache = /* @__PURE__ */ new WeakMap();
-const reverseTransformCache = /* @__PURE__ */ new WeakMap();
-function promisifyRequest(request2) {
-  const promise = new Promise((resolve, reject) => {
-    const unlisten = () => {
-      request2.removeEventListener("success", success);
-      request2.removeEventListener("error", error);
-    };
-    const success = () => {
-      resolve(wrap(request2.result));
-      unlisten();
-    };
-    const error = () => {
-      reject(request2.error);
-      unlisten();
-    };
-    request2.addEventListener("success", success);
-    request2.addEventListener("error", error);
-  });
-  reverseTransformCache.set(promise, request2);
-  return promise;
-}
-function cacheDonePromiseForTransaction(tx) {
-  if (transactionDoneMap.has(tx))
-    return;
-  const done = new Promise((resolve, reject) => {
-    const unlisten = () => {
-      tx.removeEventListener("complete", complete);
-      tx.removeEventListener("error", error);
-      tx.removeEventListener("abort", error);
-    };
-    const complete = () => {
-      resolve();
-      unlisten();
-    };
-    const error = () => {
-      reject(tx.error || new DOMException("AbortError", "AbortError"));
-      unlisten();
-    };
-    tx.addEventListener("complete", complete);
-    tx.addEventListener("error", error);
-    tx.addEventListener("abort", error);
-  });
-  transactionDoneMap.set(tx, done);
-}
-let idbProxyTraps = {
-  get(target, prop, receiver) {
-    if (target instanceof IDBTransaction) {
-      if (prop === "done")
-        return transactionDoneMap.get(target);
-      if (prop === "store") {
-        return receiver.objectStoreNames[1] ? void 0 : receiver.objectStore(receiver.objectStoreNames[0]);
-      }
-    }
-    return wrap(target[prop]);
-  },
-  set(target, prop, value) {
-    target[prop] = value;
-    return true;
-  },
-  has(target, prop) {
-    if (target instanceof IDBTransaction && (prop === "done" || prop === "store")) {
-      return true;
-    }
-    return prop in target;
-  }
-};
-function replaceTraps(callback) {
-  idbProxyTraps = callback(idbProxyTraps);
-}
-function wrapFunction(func) {
-  if (getCursorAdvanceMethods().includes(func)) {
-    return function(...args) {
-      func.apply(unwrap(this), args);
-      return wrap(this.request);
-    };
-  }
-  return function(...args) {
-    return wrap(func.apply(unwrap(this), args));
-  };
-}
-function transformCachableValue(value) {
-  if (typeof value === "function")
-    return wrapFunction(value);
-  if (value instanceof IDBTransaction)
-    cacheDonePromiseForTransaction(value);
-  if (instanceOfAny(value, getIdbProxyableTypes()))
-    return new Proxy(value, idbProxyTraps);
-  return value;
-}
-function wrap(value) {
-  if (value instanceof IDBRequest)
-    return promisifyRequest(value);
-  if (transformCache.has(value))
-    return transformCache.get(value);
-  const newValue = transformCachableValue(value);
-  if (!Object.is(newValue, value)) {
-    transformCache.set(value, newValue);
-    reverseTransformCache.set(newValue, value);
-  }
-  return newValue;
-}
-const unwrap = (value) => reverseTransformCache.get(value);
-function openDB(name, version2, { blocked, upgrade, blocking, terminated } = {}) {
-  const request2 = indexedDB.open(name, version2);
-  const openPromise = wrap(request2);
-  if (upgrade) {
-    request2.addEventListener("upgradeneeded", (event) => {
-      upgrade(wrap(request2.result), event.oldVersion, event.newVersion, wrap(request2.transaction), event);
-    });
-  }
-  if (blocked) {
-    request2.addEventListener("blocked", (event) => blocked(
-      // Casting due to https://github.com/microsoft/TypeScript-DOM-lib-generator/pull/1405
-      event.oldVersion,
-      event.newVersion,
-      event
-    ));
-  }
-  openPromise.then((db) => {
-    if (terminated)
-      db.addEventListener("close", () => terminated());
-    if (blocking) {
-      db.addEventListener("versionchange", (event) => blocking(event.oldVersion, event.newVersion, event));
-    }
-  }).catch(() => {
-  });
-  return openPromise;
-}
-const readMethods = ["get", "getKey", "getAll", "getAllKeys", "count"];
-const writeMethods = ["put", "add", "delete", "clear"];
-const cachedMethods = {};
-function getMethod(target, prop) {
-  if (!(target instanceof IDBDatabase && !(prop in target) && typeof prop === "string")) {
-    return;
-  }
-  if (cachedMethods[prop])
-    return cachedMethods[prop];
-  const targetFuncName = prop.replace(/FromIndex$/, "");
-  const useIndex = prop !== targetFuncName;
-  const isWrite = writeMethods.includes(targetFuncName);
-  if (
-    // Bail if the target doesn't exist on the target. Eg, getAll isn't in Edge.
-    !(targetFuncName in (useIndex ? IDBIndex : IDBObjectStore).prototype) || !(isWrite || readMethods.includes(targetFuncName))
-  ) {
-    return;
-  }
-  const method = async function(storeName, ...args) {
-    const tx = this.transaction(storeName, isWrite ? "readwrite" : "readonly");
-    let target2 = tx.store;
-    if (useIndex)
-      target2 = target2.index(args.shift());
-    return (await Promise.all([
-      target2[targetFuncName](...args),
-      isWrite && tx.done
-    ]))[0];
-  };
-  return cachedMethods[prop] = method;
-}
-replaceTraps((oldTraps) => ({
-  ...oldTraps,
-  get: (target, prop, receiver) => getMethod(target, prop) || oldTraps.get(target, prop, receiver),
-  has: (target, prop) => !!getMethod(target, prop) || oldTraps.has(target, prop)
-}));
-const advanceMethodProps = ["advance", "continue", "continuePrimaryKey"];
-const methodMap = {};
-const advanceResults = /* @__PURE__ */ new WeakMap();
-const ittrProxiedCursorToOriginalProxy = /* @__PURE__ */ new WeakMap();
-const cursorIteratorTraps = {
-  get(target, prop) {
-    if (!advanceMethodProps.includes(prop))
-      return target[prop];
-    let cachedFunc = methodMap[prop];
-    if (!cachedFunc) {
-      cachedFunc = methodMap[prop] = function(...args) {
-        advanceResults.set(this, ittrProxiedCursorToOriginalProxy.get(this)[prop](...args));
-      };
-    }
-    return cachedFunc;
-  }
-};
-async function* iterate(...args) {
-  let cursor = this;
-  if (!(cursor instanceof IDBCursor)) {
-    cursor = await cursor.openCursor(...args);
-  }
-  if (!cursor)
-    return;
-  cursor = cursor;
-  const proxiedCursor = new Proxy(cursor, cursorIteratorTraps);
-  ittrProxiedCursorToOriginalProxy.set(proxiedCursor, cursor);
-  reverseTransformCache.set(proxiedCursor, unwrap(cursor));
-  while (cursor) {
-    yield proxiedCursor;
-    cursor = await (advanceResults.get(proxiedCursor) || cursor.continue());
-    advanceResults.delete(proxiedCursor);
-  }
-}
-function isIteratorProp(target, prop) {
-  return prop === Symbol.asyncIterator && instanceOfAny(target, [IDBIndex, IDBObjectStore, IDBCursor]) || prop === "iterate" && instanceOfAny(target, [IDBIndex, IDBObjectStore]);
-}
-replaceTraps((oldTraps) => ({
-  ...oldTraps,
-  get(target, prop, receiver) {
-    if (isIteratorProp(target, prop))
-      return iterate;
-    return oldTraps.get(target, prop, receiver);
-  },
-  has(target, prop) {
-    return isIteratorProp(target, prop) || oldTraps.has(target, prop);
-  }
-}));
-const DB_NAME = "nstp-offline";
-const DB_VERSION = 1;
-let dbPromise = null;
-function getDB() {
-  if (!dbPromise) {
-    dbPromise = openDB(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains("outbox")) {
-          const store = db.createObjectStore("outbox", {
-            keyPath: "id",
-            autoIncrement: true
-          });
-          store.createIndex("createdAt", "createdAt");
-          store.createIndex("tag", "tag");
-        }
-        if (!db.objectStoreNames.contains("cache")) {
-          const cache = db.createObjectStore("cache", { keyPath: "url" });
-          cache.createIndex("cachedAt", "cachedAt");
-        }
-        if (!db.objectStoreNames.contains("meta")) {
-          db.createObjectStore("meta");
-        }
-      }
-    });
-  }
-  return dbPromise;
-}
-async function addToOutbox(item) {
-  const db = await getDB();
-  const id = await db.add("outbox", item);
-  return id;
-}
-async function getOutbox() {
-  const db = await getDB();
-  return db.getAll("outbox");
-}
-async function deleteFromOutbox(id) {
-  const db = await getDB();
-  await db.delete("outbox", id);
-}
-async function updateOutboxItem(id, updates) {
-  const db = await getDB();
-  const existing = await db.get("outbox", id);
-  if (!existing) return;
-  await db.put("outbox", { ...existing, ...updates, id });
-}
-async function setMeta(key, value) {
-  const db = await getDB();
-  await db.put("meta", value, key);
-}
-const OUTBOX_CHANGED_EVENT = "nstp:outbox-changed";
-function emitChange() {
-  window.dispatchEvent(new CustomEvent(OUTBOX_CHANGED_EVENT));
-}
-async function queueMutation(mutation) {
-  if (!mutation.ownerId) throw new Error("Sign in before saving offline changes.");
-  const id = await addToOutbox({
-    ...mutation,
-    createdAt: Date.now(),
-    attempts: 0
-  });
-  emitChange();
-  return id;
-}
-async function listQueue() {
-  const owner = getCurrentUserId();
-  return owner ? (await getOutbox()).filter((item) => item.ownerId === owner) : [];
-}
-async function queueCount() {
-  return (await listQueue()).length;
-}
-async function removeFromQueue(id) {
-  await deleteFromOutbox(id);
-  emitChange();
-}
-async function markAttempt(id, error) {
-  const items = await getOutbox();
-  const item = items.find((i2) => i2.id === id);
-  if (!item) return;
-  await updateOutboxItem(id, {
-    attempts: (item.attempts || 0) + 1,
-    lastError: error
-  });
-  emitChange();
-}
-async function clearQueue() {
-  for (const item of await listQueue()) {
-    if (item.id != null) await deleteFromOutbox(item.id);
-  }
-  emitChange();
-}
-function serializeFormData(fd) {
-  const entries = [];
-  const files = [];
-  fd.forEach((value, key) => {
-    if (value instanceof File) {
-      files.push({
-        key,
-        name: value.name,
-        type: value.type,
-        data: value
-      });
-    } else {
-      entries.push([key, String(value)]);
-    }
-  });
-  return { entries, files };
-}
-function deserializeFormData(data) {
-  const fd = new FormData();
-  for (const [k2, v2] of data.entries) {
-    fd.append(k2, v2);
-  }
-  if (data.files) {
-    for (const f2 of data.files) {
-      fd.append(f2.key, f2.data, f2.name);
-    }
-  }
-  return fd;
-}
-const API_URL = "https://orangered-oryx-492151.hostingersite.com/api";
-const headers = () => ({
-  Accept: "application/json",
-  "Content-Type": "application/json",
-  Authorization: `Bearer ${getToken$1()}`
-});
-const handleResponse = async (response) => {
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    if (response.status === 401) {
-      removeToken();
-      window.location.href = "/login";
-    }
-    if (error.code === "PASSWORD_CHANGE_REQUIRED") window.location.assign("/change-temporary-password");
-    throw new Error(Object.values(error.errors ?? {}).flat().join(" ") || error.message || `HTTP ${response.status}`);
-  }
-  return response.json();
-};
-async function mutateWithQueue(url, method, options = {}) {
-  const token = getToken$1();
-  const ownerId = getCurrentUserId();
-  const online = typeof navigator === "undefined" ? true : navigator.onLine;
-  const doFetch = async () => {
-    const h2 = {
-      Accept: "application/json",
-      ...options.headers || {}
-    };
-    if (token) h2["Authorization"] = `Bearer ${token}`;
-    let body;
-    if (options.formData) {
-      body = options.formData;
-    } else if (options.body !== void 0) {
-      h2["Content-Type"] = "application/json";
-      body = JSON.stringify(options.body);
-    }
-    return fetch(url, { method, headers: h2, body });
-  };
-  if (online) {
-    try {
-      const res = await doFetch();
-      if (res.status === 401) {
-        removeToken();
-        window.location.href = "/login";
-        throw new Error("Unauthorized");
-      }
-      if (res.ok) return res.json().catch(() => ({}));
-      const error = await res.json().catch(() => ({}));
-      throw new Error(Object.values(error.errors ?? {}).flat().join(" ") || error.message || `HTTP ${res.status}`);
-    } catch (err) {
-      const isNetworkError = err instanceof TypeError || /network|fetch/i.test(err?.message || "");
-      if (!isNetworkError) throw err;
-    }
-  }
-  const id = await queueMutation({
-    ownerId: ownerId ?? void 0,
-    url,
-    method,
-    body: options.body,
-    formData: options.formData ? serializeFormData(options.formData) : void 0,
-    tag: options.tag || "generic",
-    label: options.label
-  });
-  return {
-    success: true,
-    queued: true,
-    offline: !online,
-    queue_id: id,
-    message: online ? "Network error — change queued for retry." : "You're offline — change queued and will sync automatically."
-  };
-}
-const profileApi = {
-  getProfile: async () => {
-    const response = await fetch(`${API_URL}/profile`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  updateProfile: async (data) => {
-    const response = await fetch(`${API_URL}/profile`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify(data)
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  uploadPhoto: async (formData) => {
-    const token = getToken$1();
-    const response = await fetch(`${API_URL}/profile/photo`, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${token}`
-        // DO NOT set Content-Type — the browser sets the boundary
-      },
-      body: formData
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  deletePhoto: async () => {
-    const response = await fetch(`${API_URL}/profile/photo`, {
-      method: "DELETE",
-      headers: headers()
-    });
-    return handleResponse(response);
-  },
-  changePassword: async (currentPassword, newPassword, newPasswordConfirmation) => {
-    const response = await fetch(`${API_URL}/profile/change-password`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({
-        current_password: currentPassword,
-        new_password: newPassword,
-        new_password_confirmation: newPasswordConfirmation
-      })
-    });
-    return handleResponse(response);
-  }
-};
-const authApi = {
-  sendOtp: async (email) => {
-    const response = await fetch(`${API_URL}/password/send-otp`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email })
-    });
-    return handleResponse(response);
-  },
-  verifyOtp: async (email, otp) => {
-    const response = await fetch(`${API_URL}/password/verify-otp`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, otp })
-    });
-    return handleResponse(response);
-  },
-  resetPassword: async (email, resetToken, newPassword, newPasswordConfirmation) => {
-    const response = await fetch(`${API_URL}/password/reset`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        email,
-        reset_token: resetToken,
-        new_password: newPassword,
-        new_password_confirmation: newPasswordConfirmation
-      })
-    });
-    return handleResponse(response);
-  },
-  resendOtp: async (email) => {
-    const response = await fetch(`${API_URL}/password/resend-otp`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email })
-    });
-    return handleResponse(response);
-  },
-  changePassword: async (currentPassword, newPassword, newPasswordConfirmation) => {
-    const response = await fetch(`${API_URL}/change-password`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({
-        current_password: currentPassword,
-        new_password: newPassword,
-        new_password_confirmation: newPasswordConfirmation
-      })
-    });
-    return handleResponse(response);
-  },
-  login: async (login, password) => {
-    const response = await fetch(`${API_URL}/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ login, password })
-    });
-    const data = await handleResponse(response);
-    if (data.access_token) {
-      setToken(data.access_token);
-      localStorage.setItem("user", JSON.stringify(data.user));
-    }
-    return data;
-  },
-  adminLogin: async (email, password) => {
-    const response = await fetch(`${API_URL}/admin/login`, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({ email, password })
-    });
-    const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(data.message || "Login failed"), { status: response.status, data });
-    if (data.access_token || data.token) {
-      const token = data.access_token || data.token;
-      setToken(token);
-      localStorage.setItem("user", JSON.stringify(data.user));
-    }
-    return data;
-  },
-  logout: () => {
-    removeToken();
-    window.location.href = "/login";
-  },
-  getCurrentUser: () => {
-    const user = localStorage.getItem("user");
-    return user ? JSON.parse(user) : null;
-  }
-};
-const superAdminApi = {
-  // ---------------- FACE RESET (online only, not queued) ----------------
-  searchStudentsForFaceReset: async (search) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/students/search?search=${encodeURIComponent(search)}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? [];
-  },
-  resetStudentFace: async (studentId) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/students/${studentId}/face-embeddings`,
-      { method: "DELETE", headers: headers() }
-    );
-    return handleResponse(response);
-  },
-  // ---------------- BACKUPS ----------------
-  getBackups: async () => {
-    const response = await fetch(`${API_URL}/superadmin/backups`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getBackupStats: async () => {
-    const response = await fetch(`${API_URL}/superadmin/backups/stats`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createBackup: async (notes) => {
-    return mutateWithQueue(`${API_URL}/superadmin/backups`, "POST", {
-      body: { notes },
-      label: "Create backup",
-      tag: "backup-create"
-    });
-  },
-  downloadBackup: async (id) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/backups/${id}/download`,
-      { headers: { Authorization: `Bearer ${getToken$1()}` } }
-    );
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Download failed (${response.status})`);
-    }
-    return response.blob();
-  },
-  restoreBackup: async (id) => {
-    return mutateWithQueue(
-      `${API_URL}/superadmin/backups/${id}/restore`,
-      "POST",
-      {
-        label: `Restore backup ${id}`,
-        tag: "backup-restore"
-      }
-    );
-  },
-  deleteBackup: async (id) => {
-    return mutateWithQueue(
-      `${API_URL}/superadmin/backups/${id}`,
-      "DELETE",
-      {
-        label: `Delete backup ${id}`,
-        tag: "backup-delete"
-      }
-    );
-  },
-  // ---------------- BACKUP SCHEDULES ----------------
-  getBackupSchedules: async () => {
-    const response = await fetch(`${API_URL}/superadmin/backups/schedules`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createBackupSchedule: async (data) => {
-    const response = await fetch(`${API_URL}/superadmin/backups/schedules`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify(data)
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  updateBackupSchedule: async (id, data) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/backups/schedules/${id}`,
-      {
-        method: "PUT",
-        headers: headers(),
-        body: JSON.stringify(data)
-      }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  toggleBackupSchedule: async (id) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/backups/schedules/${id}/toggle`,
-      {
-        method: "PATCH",
-        headers: headers()
-      }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  runBackupScheduleNow: async (id) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/backups/schedules/${id}/run-now`,
-      {
-        method: "POST",
-        headers: headers()
-      }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  deleteBackupSchedule: async (id) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/backups/schedules/${id}`,
-      {
-        method: "DELETE",
-        headers: headers()
-      }
-    );
-    return handleResponse(response);
-  },
-  purgeOldBackupsNow: async () => {
-    const response = await fetch(
-      `${API_URL}/superadmin/backups/purge-now`,
-      {
-        method: "POST",
-        headers: headers()
-      }
-    );
-    return handleResponse(response);
-  },
-  // ---------------- USERS ----------------
-  getUsers: async () => {
-    const response = await fetch(`${API_URL}/superadmin/users`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getUser: async (id) => {
-    const response = await fetch(`${API_URL}/superadmin/users/${id}`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createUser: async (data) => {
-    return mutateWithQueue(`${API_URL}/superadmin/users`, "POST", {
-      formData: data,
-      label: "Create user",
-      tag: "user-create"
-    });
-  },
-  updateUser: async (id, data) => {
-    data.set("_method", "PUT");
-    return mutateWithQueue(`${API_URL}/superadmin/users/${id}`, "POST", {
-      formData: data,
-      label: `Update user ${id}`,
-      tag: "user-update"
-    });
-  },
-  deleteUser: async (id) => {
-    return mutateWithQueue(`${API_URL}/superadmin/users/${id}`, "DELETE", {
-      label: `Delete user ${id}`,
-      tag: "user-delete"
-    });
-  },
-  toggleUserActive: async (id, is_active) => {
-    return mutateWithQueue(
-      `${API_URL}/superadmin/users/${id}/toggle`,
-      "PATCH",
-      {
-        body: { is_active },
-        label: `Toggle user ${id}`,
-        tag: "user-toggle"
-      }
-    );
-  },
-  getStats: async () => {
-    const response = await fetch(`${API_URL}/superadmin/stats`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  // ---------------- FACULTY CSV ----------------
-  downloadFacultyTemplate: async () => {
-    const response = await fetch(`${API_URL}/superadmin/faculty/template`, {
-      headers: { Authorization: `Bearer ${getToken$1()}` }
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Template failed (${response.status})`);
-    }
-    return response.blob();
-  },
-  exportFacultyCsv: async () => {
-    const response = await fetch(`${API_URL}/superadmin/faculty/export`, {
-      headers: { Authorization: `Bearer ${getToken$1()}` }
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Export failed (${response.status})`);
-    }
-    return response.blob();
-  },
-  startFacultyImport: async (formData) => {
-    const response = await fetch(`${API_URL}/superadmin/faculty/import/start`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${getToken$1()}` },
-      body: formData
-    });
-    return handleResponse(response);
-  },
-  processFacultyImportChunk: async (id, chunkSize = 25) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/faculty/import/${id}/process-chunk`,
-      {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({ chunk_size: chunkSize })
-      }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getFacultyImportStatus: async (id) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/faculty/import/${id}/status`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  cancelFacultyImport: async (id) => {
-    const response = await fetch(
-      `${API_URL}/superadmin/faculty/import/${id}/cancel`,
-      { method: "POST", headers: headers() }
-    );
-    return handleResponse(response);
-  },
-  getFacultyImportHistory: async () => {
-    const response = await fetch(
-      `${API_URL}/superadmin/faculty/import/history`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  // ---------------- FACULTY CSV (legacy single-shot import) ----------------
-  importFacultyCsv: async (formData) => {
-    const response = await fetch(`${API_URL}/superadmin/faculty/import`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${getToken$1()}` },
-      body: formData
-    });
-    return handleResponse(response);
-  }
-};
-const adminApi = {
-  // ---------------- STUDENT IMPORT (legacy single-shot) ----------------
-  importStudents: async (formData) => {
-    const response = await fetch(`${API_URL}/admin/students/import`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${getToken$1()}` },
-      body: formData
-    });
-    return handleResponse(response);
-  },
-  // ---------------- DASHBOARD ----------------
-  getStats: async () => {
-    const response = await fetch(`${API_URL}/dashboard/stats`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  // ---------------- OPTIONS ----------------
-  getCourses: async () => {
-    const response = await fetch(`${API_URL}/options/courses`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? [];
-  },
-  getSections: async () => {
-    const response = await fetch(`${API_URL}/options/sections`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? [];
-  },
-  getYearLevels: async () => {
-    const response = await fetch(`${API_URL}/options/year-levels`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? [];
-  },
-  getComponents: async () => {
-    const response = await fetch(`${API_URL}/options/components`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? [];
-  },
-  // ---------------- STUDENTS ----------------
-  getStudents: async (params) => {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== void 0 && value !== null && value !== "") {
-          query.append(key, String(value));
-        }
-      });
-    }
-    query.set("_fresh", `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    const response = await fetch(
-      `${API_URL}/admin/students?${query.toString()}`,
-      { headers: headers(), cache: "no-store" }
-    );
-    const result = await handleResponse(response);
-    return {
-      data: result.data || [],
-      meta: result.meta || {
-        current_page: 1,
-        last_page: 1,
-        per_page: 15,
-        total: 0,
-        from: 0,
-        to: 0
-      }
-    };
-  },
-  getStudent: async (id) => {
-    const response = await fetch(`${API_URL}/admin/students/${id}`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createStudent: async (data) => {
-    const result = await mutateWithQueue(`${API_URL}/admin/students`, "POST", {
-      body: data,
-      label: `Create student ${data.student_id || ""}`,
-      tag: "student-create"
-    });
-    return result.data ?? result;
-  },
-  updateStudent: async (id, data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/students/${id}`,
-      "PUT",
-      {
-        body: data,
-        label: `Update student ${id}`,
-        tag: "student-update"
-      }
-    );
-    return result.data ?? result;
-  },
-  deleteStudent: async (id) => {
-    return mutateWithQueue(`${API_URL}/admin/students/${id}`, "DELETE", {
-      label: `Delete student ${id}`,
-      tag: "student-delete"
-    });
-  },
-  bulkDeleteStudents: async (ids) => {
-    return mutateWithQueue(`${API_URL}/admin/students/bulk`, "DELETE", {
-      body: { ids },
-      label: `Bulk delete ${ids.length} students`,
-      tag: "student-bulk-delete"
-    });
-  },
-  exportStudents: async (params) => {
-    const query = new URLSearchParams();
-    if (params?.component) query.append("component", params.component);
-    for (const key of ["course", "section", "status", "search"]) if (params?.[key]) query.append(key, params[key]);
-    const response = await fetch(
-      `${API_URL}/admin/students/export?${query.toString()}`,
-      { headers: { Authorization: `Bearer ${getToken$1()}` } }
-    );
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Export failed (${response.status})`);
-    }
-    return response.blob();
-  },
-  downloadStudentTemplate: async () => {
-    const response = await fetch(`${API_URL}/admin/students/template`, {
-      headers: { Authorization: `Bearer ${getToken$1()}` }
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Template failed (${response.status})`);
-    }
-    return response.blob();
-  },
-  // ---------------- STUDENT IMPORT (chunked sync) ----------------
-  startStudentImport: async (formData) => {
-    const response = await fetch(`${API_URL}/admin/students/import/start`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${getToken$1()}` },
-      body: formData
-    });
-    return handleResponse(response);
-  },
-  processStudentImportChunk: async (id, chunkSize = 50) => {
-    const response = await fetch(
-      `${API_URL}/admin/students/import/${id}/process-chunk`,
-      {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({ chunk_size: chunkSize })
-      }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getStudentImportStatus: async (id) => {
-    const response = await fetch(
-      `${API_URL}/admin/students/import/${id}/status`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  cancelStudentImport: async (id) => {
-    const response = await fetch(
-      `${API_URL}/admin/students/import/${id}/cancel`,
-      { method: "POST", headers: headers() }
-    );
-    return handleResponse(response);
-  },
-  getStudentImportHistory: async () => {
-    const response = await fetch(
-      `${API_URL}/admin/students/import/history`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getStudentStats: async () => {
-    const response = await fetch(`${API_URL}/admin/students/stats`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  // ---------------- COMPONENT CHANGE REQUESTS ----------------
-  getChangeRequests: async (status) => {
-    const query = status ? `?status=${status}` : "";
-    const response = await fetch(
-      `${API_URL}/admin/component-requests${query}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  handleChangeRequest: async (id, status, admin_remarks) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/component-requests/${id}`,
-      "PUT",
-      {
-        body: { status, admin_remarks },
-        label: `Handle component request ${id}`,
-        tag: "component-request"
-      }
-    );
-    return result.data ?? result;
-  },
-  // ---------------- ACTIVITIES ----------------
-  getActivities: async () => {
-    const response = await fetch(`${API_URL}/activities`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createActivity: async (data) => {
-    const result = await mutateWithQueue(`${API_URL}/activities`, "POST", {
-      body: data,
-      label: `Create activity: ${data.title || ""}`,
-      tag: "activity-create"
-    });
-    return result.data ?? result;
-  },
-  updateActivity: async (id, data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/activities/${id}`,
-      "PUT",
-      {
-        body: data,
-        label: `Update activity ${id}`,
-        tag: "activity-update"
-      }
-    );
-    return result.data ?? result;
-  },
-  deleteActivity: async (id) => {
-    return mutateWithQueue(`${API_URL}/activities/${id}`, "DELETE", {
-      label: `Delete activity ${id}`,
-      tag: "activity-delete"
-    });
-  },
-  getActivityParticipants: async (id) => {
-    const response = await fetch(`${API_URL}/activities/${id}/participants`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  updateParticipantStatus: async (activityId, participantId, status) => {
-    return mutateWithQueue(
-      `${API_URL}/activities/${activityId}/participants/${participantId}`,
-      "PUT",
-      {
-        body: { attendance_status: status },
-        label: `Update participant ${participantId}`,
-        tag: "activity-participant-update"
-      }
-    );
-  },
-  removeParticipant: async (activityId, participantId) => {
-    return mutateWithQueue(
-      `${API_URL}/activities/${activityId}/participants/${participantId}`,
-      "DELETE",
-      {
-        label: `Remove participant ${participantId}`,
-        tag: "activity-participant-delete"
-      }
-    );
-  },
-  // ---------------- ACTIVITY MAP ----------------
-  getActivitiesWithLocations: async (params) => {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value && value !== "all") query.append(key, value);
-      });
-    }
-    const response = await fetch(
-      `${API_URL}/activities/map?${query.toString()}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result;
-  },
-  getActivityLocation: async (id) => {
-    const response = await fetch(`${API_URL}/activities/${id}/map?live=${Date.now()}`, {
-      cache: "no-store",
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data;
-  },
-  updateActivityLocation: async (id, data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/activities/${id}/location`,
-      "PUT",
-      {
-        body: data,
-        label: `Update activity ${id} location`,
-        tag: "activity-location"
-      }
-    );
-    return result.data;
-  },
-  // ---------------- CLASSES ----------------
-  getClasses: async (params) => {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== void 0 && value !== null && value !== "" && value !== "all") {
-          query.append(key, String(value));
-        }
-      });
-    }
-    const response = await fetch(
-      `${API_URL}/admin/classes?${query.toString()}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getClassSchoolYears: async () => {
-    const response = await fetch(`${API_URL}/admin/classes/school-years`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? [];
-  },
-  exportClasses: async (params) => {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([k2, v2]) => {
-        if (v2 && v2 !== "all") query.append(k2, v2);
-      });
-    }
-    const response = await fetch(
-      `${API_URL}/admin/classes/export?${query.toString()}`,
-      { headers: { Authorization: `Bearer ${getToken$1()}` } }
-    );
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Export failed (${response.status})`);
-    }
-    return response.blob();
-  },
-  createClass: async (data) => {
-    const result = await mutateWithQueue(`${API_URL}/admin/classes`, "POST", {
-      body: data,
-      label: `Create class: ${data.name || ""}`,
-      tag: "class-create"
-    });
-    return result.data ?? result;
-  },
-  getClass: async (id) => {
-    const response = await fetch(`${API_URL}/admin/classes/${id}`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  updateClass: async (id, data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/classes/${id}`,
-      "PUT",
-      {
-        body: data,
-        label: `Update class ${id}`,
-        tag: "class-update"
-      }
-    );
-    return result.data ?? result;
-  },
-  toggleArchiveClass: async (id) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/classes/${id}/toggle-archive`,
-      "PATCH",
-      {
-        label: `Toggle archive class ${id}`,
-        tag: "class-toggle"
-      }
-    );
-    return result.data ?? result;
-  },
-  getClassStudents: async (id) => {
-    const response = await fetch(`${API_URL}/admin/classes/${id}/students`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  addStudentsToClass: async (id, studentIds) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/classes/${id}/students`,
-      "POST",
-      {
-        body: { student_ids: studentIds },
-        label: `Add students to class ${id}`,
-        tag: "class-add-students"
-      }
-    );
-    return result.data ?? result;
-  },
-  removeStudentFromClass: async (classId, studentId) => {
-    return mutateWithQueue(
-      `${API_URL}/admin/classes/${classId}/students/${studentId}`,
-      "DELETE",
-      {
-        label: `Remove student from class ${classId}`,
-        tag: "class-remove-student"
-      }
-    );
-  },
-  // ---------------- DOCUMENTS ----------------
-  getDocuments: async (params) => {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== void 0 && value !== null && value !== "") {
-          query.append(key, String(value));
-        }
-      });
-    }
-    const response = await fetch(
-      `${API_URL}/admin/documents?${query.toString()}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return {
-      data: result.data || [],
-      meta: result.meta || {
-        current_page: 1,
-        last_page: 1,
-        per_page: 15,
-        total: 0,
-        from: 0,
-        to: 0
-      }
-    };
-  },
-  verifyDocument: async (id, status, rejection_reason) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/documents/${id}/verify`,
-      "PUT",
-      {
-        body: { status, rejection_reason },
-        label: `Verify document ${id}`,
-        tag: "document-verify"
-      }
-    );
-    return result.data ?? result;
-  },
-  // ---------------- OFFICE DOCUMENTS ----------------
-  getOfficeDocuments: async (params) => {
-    const query = new URLSearchParams();
-    if (params?.category) query.append("category", params.category);
-    const response = await fetch(
-      `${API_URL}/office-documents?${query.toString()}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return { data: result.data || [] };
-  },
-  uploadOfficeDocument: async (formData) => {
-    return mutateWithQueue(`${API_URL}/office-documents`, "POST", {
-      formData,
-      label: "Upload office document",
-      tag: "office-doc-upload"
-    });
-  },
-  deleteOfficeDocument: async (id) => {
-    return mutateWithQueue(`${API_URL}/office-documents/${id}`, "DELETE", {
-      label: `Delete office document ${id}`,
-      tag: "office-doc-delete"
-    });
-  },
-  // ---------------- ATTENDANCE ----------------
-  getAttendanceSessions: async (params) => {
-    const query = new URLSearchParams();
-    if (params?.class_id) query.append("class_id", String(params.class_id));
-    const response = await fetch(
-      `${API_URL}/attendance/sessions?${query.toString()}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createAttendanceSession: async (data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/attendance/session`,
-      "POST",
-      {
-        body: data,
-        label: `Create attendance session`,
-        tag: "attendance-session-create"
-      }
-    );
-    return result.data ?? result;
-  },
-  closeAttendanceSession: async (id) => {
-    return mutateWithQueue(
-      `${API_URL}/attendance/session/${id}/close`,
-      "PATCH",
-      {
-        label: `Close session ${id}`,
-        tag: "attendance-session-close"
-      }
-    );
-  },
-  getSessionLogs: async (sessionId) => {
-    const response = await fetch(
-      `${API_URL}/attendance/session/${sessionId}/logs`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  // ---------------- CERTIFICATES ----------------
-  getCertificates: async () => {
-    const response = await fetch(`${API_URL}/admin/certificates`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getCertificateFile: async (id, qr = false) => {
-    const response = await fetch(`${API_URL}/admin/certificates/${id}/${qr ? "qr" : "download"}`, { headers: headers() });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Certificate request failed (${response.status})`);
-    }
-    return response.blob();
-  },
-  getEligibleStudents: async (search) => {
-    const query = search ? `?search=${encodeURIComponent(search)}` : "";
-    const response = await fetch(
-      `${API_URL}/admin/certificates/eligible-students${query}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  generateCertificate: async (data) => {
-    const response = await fetch(`${API_URL}/admin/certificates/generate`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify(data)
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  batchGenerateCertificates: async (data) => {
-    const response = await fetch(`${API_URL}/admin/certificates/batch`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify(data)
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  // ---------------- REPORTS ----------------
-  getEnrollmentReport: async () => {
-    const response = await fetch(`${API_URL}/admin/reports/compliance`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getDeficiencyReport: async () => {
-    const response = await fetch(`${API_URL}/admin/reports/deficiency`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getAttendanceReport: async (params) => {
-    const query = new URLSearchParams();
-    Object.entries(params).forEach(([key, value]) => {
-      if (value) query.append(key, String(value));
-    });
-    const response = await fetch(
-      `${API_URL}/admin/reports/attendance?${query.toString()}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getAccomplishmentReport: async (params) => {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== void 0 && value !== null && value !== "") {
-          query.append(key, String(value));
-        }
-      });
-    }
-    const response = await fetch(
-      `${API_URL}/admin/reports/accomplishment?${query.toString()}`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  downloadAccomplishmentPDF: async (params) => {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== void 0 && value !== null && value !== "") {
-          query.append(key, String(value));
-        }
-      });
-    }
-    const response = await fetch(
-      `${API_URL}/admin/reports/accomplishment/pdf?${query.toString()}`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${getToken$1()}` }
-      }
-    );
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(
-        error.message || `PDF generation failed (${response.status})`
-      );
-    }
-    return response.blob();
-  },
-  exportAccomplishmentCSV: async (params) => {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== void 0 && value !== null && value !== "") {
-          query.append(key, String(value));
-        }
-      });
-    }
-    const response = await fetch(
-      `${API_URL}/admin/reports/accomplishment/export?${query.toString()}`,
-      { headers: { Authorization: `Bearer ${getToken$1()}` } }
-    );
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Export failed (${response.status})`);
-    }
-    return response.blob();
-  },
-  // ---------------- ACADEMIC YEARS ----------------
-  getAcademicYears: async () => {
-    const response = await fetch(`${API_URL}/admin/academic-years`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createAcademicYear: async (data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/academic-years`,
-      "POST",
-      {
-        body: data,
-        label: `Create academic year`,
-        tag: "academic-year-create"
-      }
-    );
-    return result.data ?? result;
-  },
-  updateAcademicYear: async (id, data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/academic-years/${id}`,
-      "PUT",
-      {
-        body: data,
-        label: `Update academic year ${id}`,
-        tag: "academic-year-update"
-      }
-    );
-    return result.data ?? result;
-  },
-  deleteAcademicYear: async (id) => {
-    return mutateWithQueue(
-      `${API_URL}/admin/academic-years/${id}`,
-      "DELETE",
-      {
-        label: `Delete academic year ${id}`,
-        tag: "academic-year-delete"
-      }
-    );
-  },
-  getCurrentAcademicYear: async () => {
-    const response = await fetch(`${API_URL}/admin/academic-years/current`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  // ---------------- BULLETIN ----------------
-  getBulletin: async () => {
-    const response = await fetch(`${API_URL}/bulletin?fresh=${Date.now()}`, {
-      cache: "no-store",
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createBulletin: async (data) => {
-    const result = await mutateWithQueue(`${API_URL}/bulletin`, "POST", {
-      body: data,
-      label: `Create bulletin: ${data.title || ""}`,
-      tag: "bulletin-create"
-    });
-    return result.data ?? result;
-  },
-  updateBulletin: async (id, data) => {
-    const result = await mutateWithQueue(`${API_URL}/bulletin/${id}`, "PUT", {
-      body: data,
-      label: `Update bulletin ${id}`,
-      tag: "bulletin-update"
-    });
-    return result.data ?? result;
-  },
-  deleteBulletin: async (id) => {
-    return mutateWithQueue(`${API_URL}/bulletin/${id}`, "DELETE", {
-      label: `Delete bulletin ${id}`,
-      tag: "bulletin-delete"
-    });
-  },
-  // ---------------- SETTINGS ----------------
-  getSettings: async () => {
-    const response = await fetch(`${API_URL}/settings`, {
-      headers: headers()
-    });
-    return handleResponse(response);
-  },
-  updateSettings: async (data) => {
-    return mutateWithQueue(`${API_URL}/settings`, "PUT", {
-      body: data,
-      label: "Update settings",
-      tag: "settings-update"
-    });
-  },
-  // ---------------- GRADES ----------------
-  getGrades: async (params) => {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== void 0 && value !== null && value !== "") {
-          query.append(key, String(value));
-        }
-      });
-    }
-    const response = await fetch(`${API_URL}/admin/grades?${query.toString()}`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getGradeScale: async () => {
-    const response = await fetch(`${API_URL}/admin/grades/scale`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getGradeStats: async () => {
-    const response = await fetch(`${API_URL}/admin/grades/stats`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getStudentGrade: async (id) => {
-    const response = await fetch(`${API_URL}/admin/grades/${id}`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  updateGrade: async (id, data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/grades/${id}`,
-      "PUT",
-      {
-        body: data,
-        label: `Update grade for student ${id}`,
-        tag: "grade-update"
-      }
-    );
-    return result.data ?? result;
-  },
-  batchUpdateGrades: async (data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/grades/batch`,
-      "POST",
-      {
-        body: data,
-        label: `Batch update ${data.student_ids.length} grades`,
-        tag: "grade-batch"
-      }
-    );
-    return result.data ?? result;
-  },
-  recalculateGrades: async (params) => {
-    const query = new URLSearchParams();
-    if (params?.component) query.append("component", params.component);
-    const result = await mutateWithQueue(
-      `${API_URL}/admin/grades/recalculate?${query.toString()}`,
-      "POST",
-      {
-        label: "Recalculate all grades",
-        tag: "grade-recalculate"
-      }
-    );
-    return result.data ?? result;
-  },
-  exportGrades: async (params) => {
-    const query = new URLSearchParams();
-    if (params?.component) query.append("component", params.component);
-    const response = await fetch(
-      `${API_URL}/admin/grades/export?${query.toString()}`,
-      { headers: { Authorization: `Bearer ${getToken$1()}` } }
-    );
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Export failed (${response.status})`);
-    }
-    return response.blob();
-  }
-};
-const ocrApi = {
-  saveOCR: async (data) => {
-    const result = await mutateWithQueue(`${API_URL}/documents/save-ocr`, "POST", {
-      body: data,
-      label: `Save OCR for document ${data.document_id}`,
-      tag: "ocr-save"
-    });
-    return result.data ?? result;
-  },
-  getOCRHistory: async (documentId) => {
-    const response = await fetch(
-      `${API_URL}/documents/${documentId}/ocr-history`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  downloadOCR: async (id) => {
-    const response = await fetch(`${API_URL}/ocr-texts/${id}/download`, {
-      headers: { Authorization: `Bearer ${getToken$1()}` }
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `Download failed (${response.status})`);
-    }
-    return response.blob();
-  },
-  deleteOCR: async (id) => {
-    return mutateWithQueue(`${API_URL}/ocr-texts/${id}`, "DELETE", {
-      label: `Delete OCR ${id}`,
-      tag: "ocr-delete"
-    });
-  },
-  getOCRStats: async () => {
-    const response = await fetch(`${API_URL}/ocr-stats`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  }
-};
-const facultyApi = {
-  getClass: async (id) => {
-    const response = await fetch(`${API_URL}/faculty/class/${id}`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getClasses: async () => {
-    const response = await fetch(`${API_URL}/faculty/classes`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getClassStudents: async (id) => {
-    const response = await fetch(`${API_URL}/faculty/classes/${id}/students`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getDashboard: async () => {
-    const response = await fetch(`${API_URL}/faculty/dashboard`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  getStudents: async (search) => {
-    const query = search ? `?search=${encodeURIComponent(search)}` : "";
-    const response = await fetch(`${API_URL}/faculty/students${query}`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createClass: async (data) => {
-    const result = await mutateWithQueue(`${API_URL}/faculty/classes`, "POST", {
-      body: data,
-      label: `Create class: ${data.name || ""}`,
-      tag: "faculty-class-create"
-    });
-    return result.data ?? result;
-  },
-  updateClass: async (id, data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/faculty/classes/${id}`,
-      "PUT",
-      {
-        body: data,
-        label: `Update class ${id}`,
-        tag: "faculty-class-update"
-      }
-    );
-    return result.data ?? result;
-  },
-  archiveClass: async (id) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/faculty/classes/${id}/archive`,
-      "PATCH",
-      {
-        label: `Archive class ${id}`,
-        tag: "faculty-class-archive"
-      }
-    );
-    return result.data ?? result;
-  },
-  // NOTE: regenerateClassCode REMOVED — join_code concept deleted
-  getClassMaterials: async (classId) => {
-    const response = await fetch(
-      `${API_URL}/faculty/classes/${classId}/materials`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  uploadMaterial: async (classId, formData) => {
-    return mutateWithQueue(
-      `${API_URL}/faculty/classes/${classId}/materials`,
-      "POST",
-      {
-        formData,
-        label: `Upload material to class ${classId}`,
-        tag: "faculty-material-upload"
-      }
-    );
-  },
-  updateMaterial: async (id, data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/faculty/materials/${id}`,
-      "PUT",
-      {
-        body: data,
-        label: `Update material ${id}`,
-        tag: "faculty-material-update"
-      }
-    );
-    return result.data ?? result;
-  },
-  deleteMaterial: async (id) => {
-    return mutateWithQueue(`${API_URL}/faculty/materials/${id}`, "DELETE", {
-      label: `Delete material ${id}`,
-      tag: "faculty-material-delete"
-    });
-  },
-  getAnnouncements: async () => {
-    const response = await fetch(`${API_URL}/faculty/announcements`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createAnnouncement: async (data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/faculty/announcements`,
-      "POST",
-      {
-        body: data,
-        label: `Create announcement: ${data.title || ""}`,
-        tag: "faculty-announcement-create"
-      }
-    );
-    return result.data ?? result;
-  },
-  updateAnnouncement: async (id, data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/faculty/announcements/${id}`,
-      "PUT",
-      {
-        body: data,
-        label: `Update announcement ${id}`,
-        tag: "faculty-announcement-update"
-      }
-    );
-    return result.data ?? result;
-  },
-  deleteAnnouncement: async (id) => {
-    return mutateWithQueue(
-      `${API_URL}/faculty/announcements/${id}`,
-      "DELETE",
-      {
-        label: `Delete announcement ${id}`,
-        tag: "faculty-announcement-delete"
-      }
-    );
-  },
-  getAttendanceSessions: async () => {
-    const response = await fetch(`${API_URL}/attendance/sessions`, {
-      headers: headers()
-    });
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  },
-  createAttendanceSession: async (data) => {
-    const result = await mutateWithQueue(
-      `${API_URL}/attendance/session`,
-      "POST",
-      {
-        body: data,
-        label: "Create attendance session",
-        tag: "faculty-attendance-create"
-      }
-    );
-    return result.data ?? result;
-  },
-  closeAttendanceSession: async (id) => {
-    return mutateWithQueue(
-      `${API_URL}/attendance/session/${id}/close`,
-      "PATCH",
-      {
-        label: `Close session ${id}`,
-        tag: "faculty-attendance-close"
-      }
-    );
-  },
-  getSessionLogs: async (sessionId) => {
-    const response = await fetch(
-      `${API_URL}/attendance/session/${sessionId}/logs`,
-      { headers: headers() }
-    );
-    const result = await handleResponse(response);
-    return result.data ?? result;
-  }
-};
-async function secureRequest(path, method = "GET", body, signal) {
-  const multipart = body instanceof FormData;
-  const response = await fetch(`${API_URL}${path}`, { method, signal, headers: { Accept: "application/json", ...!multipart ? { "Content-Type": "application/json" } : {}, Authorization: `Bearer ${getToken$1()}` }, body: body === void 0 ? void 0 : multipart ? body : JSON.stringify(body) });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (data.code === "PASSWORD_CHANGE_REQUIRED") window.location.assign("/change-temporary-password");
-    throw new Error(Object.values(data.errors ?? {}).flat().join(" ") || data.message || `Request failed (${response.status})`);
-  }
-  return data;
-}
-let e = { data: "" }, t = (t2) => {
-  if ("object" == typeof window) {
-    let e2 = (t2 ? t2.querySelector("#_goober") : window._goober) || Object.assign(document.createElement("style"), { innerHTML: " ", id: "_goober" });
-    return e2.nonce = window.__nonce__, e2.parentNode || (t2 || document.head).appendChild(e2), e2.firstChild;
-  }
-  return t2 || e;
-}, a = /(?:([\u0080-\uFFFF\w-%@]+) *:? *([^{;]+?);|([^;}{]*?) *{)|(}\s*)/g, l = /\/\*[^]*?\*\/|  +/g, n$1 = /\n+/g, o = (e2, t2) => {
-  let r = "", a2 = "", l2 = "";
-  for (let n2 in e2) {
-    let c2 = e2[n2];
-    "@" == n2[0] ? "i" == n2[1] ? r = n2 + " " + c2 + ";" : a2 += "f" == n2[1] ? o(c2, n2) : n2 + "{" + o(c2, "k" == n2[1] ? "" : t2) + "}" : "object" == typeof c2 ? a2 += o(c2, t2 ? t2.replace(/([^,])+/g, (e3) => n2.replace(/([^,]*:\S+\([^)]*\))|([^,])+/g, (t3) => /&/.test(t3) ? t3.replace(/&/g, e3) : e3 ? e3 + " " + t3 : t3)) : n2) : null != c2 && (n2 = "-" == n2[1] ? n2 : n2.replace(/[A-Z]/g, "-$&").toLowerCase(), l2 += o.p ? o.p(n2, c2) : n2 + ":" + c2 + ";");
-  }
-  return r + (t2 && l2 ? t2 + "{" + l2 + "}" : l2) + a2;
-}, c = {}, i = (e2) => {
-  if ("object" == typeof e2) {
-    let t2 = "";
-    for (let r in e2) t2 += r + i(e2[r]);
-    return t2;
-  }
-  return e2;
-}, s = (e2, t2, r, s2, p2) => {
-  let u2 = i(e2), d2 = c[u2] || (c[u2] = ((e3) => {
-    let t3 = 0, r2 = 11;
-    for (; t3 < e3.length; ) r2 = 101 * r2 + e3.charCodeAt(t3++) >>> 0;
-    return "go" + r2;
-  })(u2));
-  if (!c[d2]) {
-    let t3 = u2 !== e2 ? e2 : ((e3) => {
-      let t4, r2, o2 = [{}];
-      for (; t4 = a.exec(e3.replace(l, "")); ) t4[4] ? o2.shift() : t4[3] ? (r2 = t4[3].replace(n$1, " ").trim(), o2.unshift(o2[0][r2] = o2[0][r2] || {})) : o2[0][t4[1]] = t4[2].replace(n$1, " ").trim();
-      return o2[0];
-    })(e2);
-    c[d2] = o(p2 ? { ["@keyframes " + d2]: t3 } : t3, r ? "" : "." + d2);
-  }
-  let f2 = r && c.g;
-  return r && (c.g = c[d2]), ((e3, t3, r2, a2) => {
-    a2 ? t3.data = t3.data.replace(a2, e3) : -1 === t3.data.indexOf(e3) && (t3.data = r2 ? e3 + t3.data : t3.data + e3);
-  })(c[d2], t2, s2, f2), d2;
-}, p = (e2, t2, r) => e2.reduce((e3, a2, l2) => {
-  let n2 = t2[l2];
-  if (n2 && n2.call) {
-    let e4 = n2(r), t3 = e4 && e4.props && e4.props.className || /^go/.test(e4) && e4;
-    n2 = t3 ? "." + t3 : e4 && "object" == typeof e4 ? e4.props ? "" : o(e4, "") : false === e4 ? "" : e4;
-  }
-  return e3 + a2 + (null == n2 ? "" : n2);
-}, "");
-function u(e2) {
-  let r = this || {}, a2 = e2.call ? e2(r.p) : e2;
-  return s(a2.unshift ? a2.raw ? p(a2, [].slice.call(arguments, 1), r.p) : a2.reduce((e3, t2) => Object.assign(e3, t2 && t2.call ? t2(r.p) : t2), {}) : a2, t(r.target), r.g, r.o, r.k);
-}
-let d, f$2, g;
-u.bind({ g: 1 });
-let h$1 = u.bind({ k: 1 });
-function m(e2, t2, r, a2) {
-  o.p = t2, d = e2, f$2 = r, g = a2;
-}
-function w$1(e2, t2) {
-  let r = this || {};
-  return function() {
-    let a2 = arguments;
-    function l2(n2, o2) {
-      let c2 = Object.assign({}, n2), i2 = c2.className || l2.className;
-      r.p = Object.assign({ theme: f$2 && f$2() }, c2), r.o = /go\d/.test(i2), c2.className = u.apply(r, a2) + (i2 ? " " + i2 : "");
-      let s2 = e2;
-      return e2[0] && (s2 = c2.as || e2, delete c2.as), g && s2[0] && g(c2), d(s2, c2);
-    }
-    return l2;
-  };
-}
-var Z$1 = (e2) => typeof e2 == "function", h = (e2, t2) => Z$1(e2) ? e2(t2) : e2;
-var W$1 = /* @__PURE__ */ (() => {
-  let e2 = 0;
-  return () => (++e2).toString();
-})(), E = /* @__PURE__ */ (() => {
-  let e2;
-  return () => {
-    if (e2 === void 0 && typeof window < "u") {
-      let t2 = matchMedia("(prefers-reduced-motion: reduce)");
-      e2 = !t2 || t2.matches;
-    }
-    return e2;
-  };
-})();
-var re = 20, k = "default";
-var H$1 = (e2, t2) => {
-  let { toastLimit: o2 } = e2.settings;
-  switch (t2.type) {
-    case 0:
-      return { ...e2, toasts: [t2.toast, ...e2.toasts].slice(0, o2) };
-    case 1:
-      return { ...e2, toasts: e2.toasts.map((r) => r.id === t2.toast.id ? { ...r, ...t2.toast } : r) };
-    case 2:
-      let { toast: s2 } = t2;
-      return H$1(e2, { type: e2.toasts.find((r) => r.id === s2.id) ? 1 : 0, toast: s2 });
-    case 3:
-      let { toastId: a2 } = t2;
-      return { ...e2, toasts: e2.toasts.map((r) => r.id === a2 || a2 === void 0 ? { ...r, dismissed: true, visible: false } : r) };
-    case 4:
-      return t2.toastId === void 0 ? { ...e2, toasts: [] } : { ...e2, toasts: e2.toasts.filter((r) => r.id !== t2.toastId) };
-    case 5:
-      return { ...e2, pausedAt: t2.time };
-    case 6:
-      let i2 = t2.time - (e2.pausedAt || 0);
-      return { ...e2, pausedAt: void 0, toasts: e2.toasts.map((r) => ({ ...r, pauseDuration: r.pauseDuration + i2 })) };
-  }
-}, v = [], j$1 = { toasts: [], pausedAt: void 0, settings: { toastLimit: re } }, f$1 = {}, Y = (e2, t2 = k) => {
-  f$1[t2] = H$1(f$1[t2] || j$1, e2), v.forEach(([o2, s2]) => {
-    o2 === t2 && s2(f$1[t2]);
-  });
-}, _ = (e2) => Object.keys(f$1).forEach((t2) => Y(e2, t2)), Q$1 = (e2) => Object.keys(f$1).find((t2) => f$1[t2].toasts.some((o2) => o2.id === e2)), S = (e2 = k) => (t2) => {
-  Y(t2, e2);
-}, se = { blank: 4e3, error: 4e3, success: 2e3, loading: 1 / 0, custom: 4e3 }, V$1 = (e2 = {}, t2 = k) => {
-  let [o2, s2] = reactExports.useState(f$1[t2] || j$1), a2 = reactExports.useRef(f$1[t2]);
-  reactExports.useEffect(() => (a2.current !== f$1[t2] && s2(f$1[t2]), v.push([t2, s2]), () => {
-    let r = v.findIndex(([l2]) => l2 === t2);
-    r > -1 && v.splice(r, 1);
-  }), [t2]);
-  let i2 = o2.toasts.map((r) => {
-    var l2, g2, T;
-    return { ...e2, ...e2[r.type], ...r, removeDelay: r.removeDelay || ((l2 = e2[r.type]) == null ? void 0 : l2.removeDelay) || (e2 == null ? void 0 : e2.removeDelay), duration: r.duration || ((g2 = e2[r.type]) == null ? void 0 : g2.duration) || (e2 == null ? void 0 : e2.duration) || se[r.type], style: { ...e2.style, ...(T = e2[r.type]) == null ? void 0 : T.style, ...r.style } };
-  });
-  return { ...o2, toasts: i2 };
-};
-var ie = (e2, t2 = "blank", o2) => ({ createdAt: Date.now(), visible: true, dismissed: false, type: t2, ariaProps: { role: "status", "aria-live": "polite" }, message: e2, pauseDuration: 0, ...o2, id: (o2 == null ? void 0 : o2.id) || W$1() }), P$1 = (e2) => (t2, o2) => {
-  let s2 = ie(t2, e2, o2);
-  return S(s2.toasterId || Q$1(s2.id))({ type: 2, toast: s2 }), s2.id;
-}, n = (e2, t2) => P$1("blank")(e2, t2);
-n.error = P$1("error");
-n.success = P$1("success");
-n.loading = P$1("loading");
-n.custom = P$1("custom");
-n.dismiss = (e2, t2) => {
-  let o2 = { type: 3, toastId: e2 };
-  t2 ? S(t2)(o2) : _(o2);
-};
-n.dismissAll = (e2) => n.dismiss(void 0, e2);
-n.remove = (e2, t2) => {
-  let o2 = { type: 4, toastId: e2 };
-  t2 ? S(t2)(o2) : _(o2);
-};
-n.removeAll = (e2) => n.remove(void 0, e2);
-n.promise = (e2, t2, o2) => {
-  let s2 = n.loading(t2.loading, { ...o2, ...o2 == null ? void 0 : o2.loading });
-  return typeof e2 == "function" && (e2 = e2()), e2.then((a2) => {
-    let i2 = t2.success ? h(t2.success, a2) : void 0;
-    return i2 ? n.success(i2, { id: s2, ...o2, ...o2 == null ? void 0 : o2.success }) : n.dismiss(s2), a2;
-  }).catch((a2) => {
-    let i2 = t2.error ? h(t2.error, a2) : void 0;
-    i2 ? n.error(i2, { id: s2, ...o2, ...o2 == null ? void 0 : o2.error }) : n.dismiss(s2);
-  }), e2;
-};
-var ce = 1e3, w = (e2, t2 = "default") => {
-  let { toasts: o2, pausedAt: s2 } = V$1(e2, t2), a2 = reactExports.useRef(/* @__PURE__ */ new Map()).current, i2 = reactExports.useCallback((c2, m2 = ce) => {
-    if (a2.has(c2)) return;
-    let p2 = setTimeout(() => {
-      a2.delete(c2), r({ type: 4, toastId: c2 });
-    }, m2);
-    a2.set(c2, p2);
-  }, []);
-  reactExports.useEffect(() => {
-    if (s2) return;
-    let c2 = Date.now(), m2 = o2.map((p2) => {
-      if (p2.duration === 1 / 0) return;
-      let R = (p2.duration || 0) + p2.pauseDuration - (c2 - p2.createdAt);
-      if (R < 0) {
-        p2.visible && n.dismiss(p2.id);
-        return;
-      }
-      return setTimeout(() => n.dismiss(p2.id, t2), R);
-    });
-    return () => {
-      m2.forEach((p2) => p2 && clearTimeout(p2));
-    };
-  }, [o2, s2, t2]);
-  let r = reactExports.useCallback(S(t2), [t2]), l2 = reactExports.useCallback(() => {
-    r({ type: 5, time: Date.now() });
-  }, [r]), g2 = reactExports.useCallback((c2, m2) => {
-    r({ type: 1, toast: { id: c2, height: m2 } });
-  }, [r]), T = reactExports.useCallback(() => {
-    s2 && r({ type: 6, time: Date.now() });
-  }, [s2, r]), d2 = reactExports.useCallback((c2, m2) => {
-    let { reverseOrder: p2 = false, gutter: R = 8, defaultPosition: z2 } = m2 || {}, O2 = o2.filter((u2) => (u2.position || z2) === (c2.position || z2) && u2.height), K2 = O2.findIndex((u2) => u2.id === c2.id), B = O2.filter((u2, I) => I < K2 && u2.visible).length;
-    return O2.filter((u2) => u2.visible).slice(...p2 ? [B + 1] : [0, B]).reduce((u2, I) => u2 + (I.height || 0) + R, 0);
-  }, [o2]);
-  return reactExports.useEffect(() => {
-    o2.forEach((c2) => {
-      if (c2.dismissed) i2(c2.id, c2.removeDelay);
-      else {
-        let m2 = a2.get(c2.id);
-        m2 && (clearTimeout(m2), a2.delete(c2.id));
-      }
-    });
-  }, [o2, i2]), { toasts: o2, handlers: { updateHeight: g2, startPause: l2, endPause: T, calculateOffset: d2 } };
-};
-var de = h$1` from { transform: scale(0) rotate(45deg); opacity: 0; } to { transform: scale(1) rotate(45deg); opacity: 1; }`, me = h$1` from { transform: scale(0); opacity: 0; } to { transform: scale(1); opacity: 1; }`, le = h$1` from { transform: scale(0) rotate(90deg); opacity: 0; } to { transform: scale(1) rotate(90deg); opacity: 1; }`, C = w$1("div")` width: 20px; opacity: 0; height: 20px; border-radius: 10px; background: ${(e2) => e2.primary || "#ff4b4b"}; position: relative; transform: rotate(45deg); animation: ${de} 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; animation-delay: 100ms; &:after, &:before { content: ''; animation: ${me} 0.15s ease-out forwards; animation-delay: 150ms; position: absolute; border-radius: 3px; opacity: 0; background: ${(e2) => e2.secondary || "#fff"}; bottom: 9px; left: 4px; height: 2px; width: 12px; } &:before { animation: ${le} 0.15s ease-out forwards; animation-delay: 180ms; transform: rotate(90deg); } `;
-var Te = h$1` from { transform: rotate(0deg); } to { transform: rotate(360deg); } `, F = w$1("div")` width: 12px; height: 12px; box-sizing: border-box; border: 2px solid; border-radius: 100%; border-color: ${(e2) => e2.secondary || "#e0e0e0"}; border-right-color: ${(e2) => e2.primary || "#616161"}; animation: ${Te} 1s linear infinite; `;
-var ge = h$1` from { transform: scale(0) rotate(45deg); opacity: 0; } to { transform: scale(1) rotate(45deg); opacity: 1; }`, he = h$1` 0% { height: 0; width: 0; opacity: 0; } 40% { height: 0; width: 6px; opacity: 1; } 100% { opacity: 1; height: 10px; }`, L$2 = w$1("div")` width: 20px; opacity: 0; height: 20px; border-radius: 10px; background: ${(e2) => e2.primary || "#61d345"}; position: relative; transform: rotate(45deg); animation: ${ge} 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; animation-delay: 100ms; &:after { content: ''; box-sizing: border-box; animation: ${he} 0.2s ease-out forwards; opacity: 0; animation-delay: 200ms; position: absolute; border-right: 2px solid; border-bottom: 2px solid; border-color: ${(e2) => e2.secondary || "#fff"}; bottom: 6px; left: 6px; height: 10px; width: 6px; } `;
-var be = w$1("div")` position: absolute; `, Se = w$1("div")` position: relative; display: flex; justify-content: center; align-items: center; min-width: 20px; min-height: 20px; `, Ae = h$1` from { transform: scale(0.6); opacity: 0.4; } to { transform: scale(1); opacity: 1; }`, Pe = w$1("div")` position: relative; transform: scale(0.6); opacity: 0.4; min-width: 20px; animation: ${Ae} 0.3s 0.12s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; `, $$1 = ({ toast: e2 }) => {
-  let { icon: t2, type: o2, iconTheme: s2 } = e2;
-  return t2 !== void 0 ? typeof t2 == "string" ? reactExports.createElement(Pe, null, t2) : t2 : o2 === "blank" ? null : reactExports.createElement(Se, null, reactExports.createElement(F, { ...s2 }), o2 !== "loading" && reactExports.createElement(be, null, o2 === "error" ? reactExports.createElement(C, { ...s2 }) : reactExports.createElement(L$2, { ...s2 })));
-};
-var Re = (e2) => ` 0% {transform: translate3d(0,${e2 * -200}%,0) scale(.6); opacity:.5;} 100% {transform: translate3d(0,0,0) scale(1); opacity:1;} `, Ee = (e2) => ` 0% {transform: translate3d(0,0,-1px) scale(1); opacity:1;} 100% {transform: translate3d(0,${e2 * -150}%,-1px) scale(.6); opacity:0;} `, ve = "0%{opacity:0;} 100%{opacity:1;}", De = "0%{opacity:1;} 100%{opacity:0;}", Oe = w$1("div")` :where(&) { display: flex; align-items: center; background: #fff; color: #363636; line-height: 1.3; will-change: transform; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1), 0 3px 3px rgba(0, 0, 0, 0.05); max-width: 350px; pointer-events: auto; padding: 8px 10px; border-radius: 8px; } `, Ie = w$1("div")` display: flex; justify-content: center; margin: 4px 10px; color: inherit; flex: 1 1 auto; white-space: pre-line; `, ke = (e2, t2) => {
-  let s2 = e2.includes("top") ? 1 : -1, [a2, i2] = E() ? [ve, De] : [Re(s2), Ee(s2)];
-  return { animation: t2 ? `${h$1(a2)} 0.35s cubic-bezier(.21,1.02,.73,1) forwards` : `${h$1(i2)} 0.4s forwards cubic-bezier(.06,.71,.55,1)` };
-}, N = reactExports.memo(({ toast: e2, position: t2, style: o2, children: s2 }) => {
-  let a2 = e2.height ? ke(e2.position || t2 || "top-center", e2.visible) : { opacity: 0 }, i2 = reactExports.createElement($$1, { toast: e2 }), r = reactExports.createElement(Ie, { ...e2.ariaProps }, h(e2.message, e2));
-  return reactExports.createElement(Oe, { className: e2.className, style: { ...a2, ...o2, ...e2.style } }, typeof s2 == "function" ? s2({ icon: i2, message: r }) : reactExports.createElement(reactExports.Fragment, null, i2, r));
-});
-m(reactExports.createElement);
-var we = ({ id: e2, className: t2, style: o2, onHeightUpdate: s2, children: a2 }) => {
-  let i2 = reactExports.useCallback((r) => {
-    if (r) {
-      let l2 = () => {
-        let g2 = r.getBoundingClientRect().height;
-        s2(e2, g2);
-      };
-      l2(), new MutationObserver(l2).observe(r, { subtree: true, childList: true, characterData: true });
-    }
-  }, [e2, s2]);
-  return reactExports.createElement("div", { ref: i2, className: t2, style: o2 }, a2);
-}, Me = (e2, t2) => {
-  let o2 = e2.includes("top"), s2 = o2 ? { top: 0 } : { bottom: 0 }, a2 = e2.includes("center") ? { justifyContent: "center" } : e2.includes("right") ? { justifyContent: "flex-end" } : {};
-  return { left: 0, right: 0, display: "flex", position: "absolute", transition: E() ? void 0 : "all 230ms cubic-bezier(.21,1.02,.73,1)", transform: `translateY(${t2 * (o2 ? 1 : -1)}px)`, ...s2, ...a2 };
-}, Ce = u` z-index: 9999; > * { pointer-events: auto; } `, D = 16, Fe = ({ reverseOrder: e2, position: t2 = "top-center", toastOptions: o2, gutter: s2, children: a2, toasterId: i2, containerStyle: r, containerClassName: l2 }) => {
-  let { toasts: g2, handlers: T } = w(o2, i2);
-  return reactExports.createElement("div", { "data-rht-toaster": i2 || "", style: { position: "fixed", zIndex: 9999, top: D, left: D, right: D, bottom: D, pointerEvents: "none", ...r }, className: l2, onMouseEnter: T.startPause, onMouseLeave: T.endPause }, g2.map((d2) => {
-    let c2 = d2.position || t2, m2 = T.calculateOffset(d2, { reverseOrder: e2, gutter: s2, defaultPosition: t2 }), p2 = Me(c2, m2);
-    return reactExports.createElement(we, { id: d2.id, key: d2.id, onHeightUpdate: T.updateHeight, className: d2.visible ? Ce : "", style: p2 }, d2.type === "custom" ? h(d2.message, d2) : a2 ? a2(d2) : reactExports.createElement(N, { toast: d2, position: c2 }));
-  }));
-};
-var zt = n;
-const LocationPicker = ({
-  latitude,
-  longitude,
-  onLocationSelect,
-  venueName,
-  radius = 100,
-  onRadiusChange,
-  showRadiusCircle = true
-}) => {
-  const [searchQuery, setSearchQuery] = reactExports.useState("");
-  const [searching, setSearching] = reactExports.useState(false);
-  const [searchResults, setSearchResults] = reactExports.useState([]);
-  const [position, setPosition] = reactExports.useState(
-    latitude !== null && longitude !== null ? [latitude, longitude] : null
-  );
-  const [mapLoaded, setMapLoaded] = reactExports.useState(false);
-  const [mapError, setMapError] = reactExports.useState(null);
-  const [showSearchResults, setShowSearchResults] = reactExports.useState(false);
-  const searchRef = reactExports.useRef(null);
-  const mapContainerRef = reactExports.useRef(null);
-  const mapRef = reactExports.useRef(null);
-  const markerRef = reactExports.useRef(null);
-  const circleRef = reactExports.useRef(null);
-  const leafletRef = reactExports.useRef(null);
-  const isConfirmed = position !== null && latitude !== null && longitude !== null && Math.abs(position[0] - latitude) < 1e-7 && Math.abs(position[1] - longitude) < 1e-7;
-  reactExports.useEffect(() => {
-    let cancelled = false;
-    const initMap = async () => {
-      if (!mapContainerRef.current) return;
-      if (mapRef.current) return;
-      try {
-        const L2 = (await __vitePreload(async () => {
-          const { default: __vite_default__ } = await Promise.resolve().then(() => leafletSrc);
-          return { default: __vite_default__ };
-        }, true ? void 0 : void 0)).default;
-        delete L2.Icon.Default.prototype._getIconUrl;
-        L2.Icon.Default.mergeOptions({
-          iconUrl: "https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon.png",
-          iconRetinaUrl: "https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon-2x.png",
-          shadowUrl: "https://unpkg.com/leaflet@1.7.1/dist/images/marker-shadow.png"
-        });
-        leafletRef.current = L2;
-        if (mapContainerRef.current._leaflet_id) {
-          mapContainerRef.current._leaflet_id = null;
-        }
-        const map = L2.map(mapContainerRef.current, {
-          center: [8.521826076323629, 124.57249491758405],
-          zoom: 17,
-          zoomControl: false,
-          maxZoom: 19,
-          minZoom: 12
-        });
-        if (cancelled) {
-          map.remove();
-          return;
-        }
-        L2.tileLayer(
-          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-          {
-            attribution: '&copy; <a href="https://www.esri.com/">Esri</a>',
-            maxZoom: 19,
-            minZoom: 12
-          }
-        ).addTo(map);
-        L2.control.zoom({ position: "topright" }).addTo(map);
-        map.on("click", (e2) => {
-          const { lat, lng } = e2.latlng;
-          setPosition([lat, lng]);
-          updateMarker(L2, lat, lng);
-        });
-        if (position) {
-          updateMarker(L2, position[0], position[1]);
-        }
-        mapRef.current = map;
-        setTimeout(() => {
-          if (cancelled) return;
-          map.invalidateSize();
-          setMapLoaded(true);
-        }, 200);
-      } catch (err) {
-        console.error("Leaflet init error:", err);
-        if (!cancelled) {
-          setMapError(err?.message || "Failed to load map");
-          zt.error("Failed to load map. Check console for details.");
-        }
-      }
-    };
-    initMap();
-    return () => {
-      cancelled = true;
-      if (circleRef.current) {
-        try {
-          circleRef.current.remove();
-        } catch {
-        }
-        circleRef.current = null;
-      }
-      if (mapRef.current) {
-        try {
-          mapRef.current.remove();
-        } catch {
-        }
-        mapRef.current = null;
-      }
-      markerRef.current = null;
-      if (mapContainerRef.current) {
-        mapContainerRef.current._leaflet_id = null;
-      }
-    };
-  }, []);
-  reactExports.useEffect(() => {
-    if (!mapRef.current || !leafletRef.current) return;
-    if (latitude !== null && longitude !== null) {
-      updateMarker(leafletRef.current, latitude, longitude, true);
-      setPosition([latitude, longitude]);
-    }
-  }, [latitude, longitude]);
-  reactExports.useEffect(() => {
-    if (!mapRef.current || !leafletRef.current) return;
-    const L2 = leafletRef.current;
-    if (circleRef.current) {
-      circleRef.current.remove();
-      circleRef.current = null;
-    }
-    if (!showRadiusCircle) return;
-    if (!position || !radius || radius <= 0) return;
-    const circle = L2.circle(position, {
-      radius: Number(radius),
-      color: "#D4AF37",
-      fillColor: "#D4AF37",
-      fillOpacity: 0.12,
-      weight: 2,
-      dashArray: "6, 4"
-    }).addTo(mapRef.current);
-    circle.bindPopup(
-      `<div style="text-align:center">
-         <strong>Geofence Boundary</strong><br/>
-         <span style="font-size:11px;color:#666">Radius: ${radius}m</span>
-       </div>`
-    );
-    circleRef.current = circle;
-  }, [position, radius, showRadiusCircle]);
-  const updateMarker = (L2, lat, lng, panTo = false) => {
-    if (!mapRef.current) return;
-    if (markerRef.current) {
-      markerRef.current.setLatLng([lat, lng]);
-    } else {
-      const marker = L2.marker([lat, lng], { draggable: true }).addTo(
-        mapRef.current
-      );
-      marker.bindPopup(`
-        <div style="text-align:center">
-          <strong>${venueName || "Selected Location"}</strong><br/>
-          <span style="font-size:11px;color:#666">
-            ${lat.toFixed(6)}, ${lng.toFixed(6)}
-          </span>
-        </div>
-      `);
-      marker.on("dragend", (e2) => {
-        const pos = e2.target.getLatLng();
-        setPosition([pos.lat, pos.lng]);
-      });
-      markerRef.current = marker;
-    }
-    if (circleRef.current) {
-      circleRef.current.setLatLng([lat, lng]);
-    }
-    if (panTo) {
-      mapRef.current.setView([lat, lng], 17);
-    }
-  };
-  const searchLocation = async (query) => {
-    if (!query.trim()) {
-      setSearchResults([]);
-      setShowSearchResults(false);
-      return;
-    }
-    setSearching(true);
-    setShowSearchResults(true);
-    try {
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-          query
-        )}&limit=5&countrycodes=ph`
-      );
-      const data = await response.json();
-      setSearchResults(data);
-    } catch (error) {
-      console.error("Search error:", error);
-      zt.error("Failed to search location");
-    } finally {
-      setSearching(false);
-    }
-  };
-  const selectSearchResult = (result) => {
-    const lat = parseFloat(result.lat);
-    const lng = parseFloat(result.lon);
-    setPosition([lat, lng]);
-    setSearchResults([]);
-    setShowSearchResults(false);
-    setSearchQuery(result.display_name.split(",")[0]);
-    if (mapRef.current && leafletRef.current) {
-      updateMarker(leafletRef.current, lat, lng, true);
-    }
-    zt(
-      `Previewing ${result.display_name.split(",")[0]}. Click "Confirm Location" to use it.`,
-      { icon: "👁️" }
-    );
-  };
-  const getCurrentLocation = () => {
-    if (!navigator.geolocation) {
-      zt.error("Geolocation is not supported by your browser");
-      return;
-    }
-    zt.loading("Getting your location...");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const { latitude: lat, longitude: lng } = pos.coords;
-        setPosition([lat, lng]);
-        if (mapRef.current && leafletRef.current) {
-          updateMarker(leafletRef.current, lat, lng, true);
-        }
-        zt.dismiss();
-        zt(`Previewing your location. Click "Confirm Location" to use it.`, {
-          icon: "👁️"
-        });
-      },
-      (error) => {
-        console.error(error);
-        zt.dismiss();
-        zt.error("Unable to get your location. Please try searching.");
-      },
-      { enableHighAccuracy: true }
-    );
-  };
-  reactExports.useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (searchRef.current && !searchRef.current.contains(event.target)) {
-        setShowSearchResults(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-  const quickVenues = [
-    {
-      label: "📍 OCC Main Campus",
-      lat: 8.52182,
-      lng: 124.57244
-    },
-    { label: "🏟️ OCC Gymnasium", lat: 8.5215, lng: 124.572294 },
-    { label: "🏟️ Taboc Opol Gymnasium", lat: 8.518316, lng: 124.576157 },
-    { label: "🏟️ Opol Boardwalk", lat: 8.521507, lng: 124.575593 }
-  ];
-  const previewQuickVenue = (venue) => {
-    if (mapRef.current && leafletRef.current) {
-      mapRef.current.setView([venue.lat, venue.lng], 18);
-      updateMarker(leafletRef.current, venue.lat, venue.lng);
-    }
-    setPosition([venue.lat, venue.lng]);
-    zt(`Previewing ${venue.label}. Click "Confirm Location" to use it.`, {
-      icon: "👁️"
-    });
-  };
-  const confirmCurrentPosition = () => {
-    if (position) {
-      onLocationSelect(position[0], position[1]);
-      zt.success("Location confirmed!");
-    } else {
-      zt.error("Click on the map first to pick a location");
-    }
-  };
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col sm:flex-row gap-2", ref: searchRef, children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 relative", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "input",
-          {
-            type: "text",
-            className: "input pr-10",
-            placeholder: "Search for a location in Opol, Misamis Oriental...",
-            value: searchQuery,
-            onChange: (e2) => {
-              setSearchQuery(e2.target.value);
-              if (e2.target.value.length > 2) {
-                searchLocation(e2.target.value);
-              } else {
-                setSearchResults([]);
-                setShowSearchResults(false);
-              }
-            },
-            onKeyDown: (e2) => {
-              if (e2.key === "Enter") {
-                e2.preventDefault();
-                searchLocation(searchQuery);
-              }
-            }
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            className: "absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600",
-            onClick: () => searchLocation(searchQuery),
-            disabled: searching,
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "i",
-              {
-                className: `fas ${searching ? "fa-spinner fa-spin" : "fa-search"}`
-              }
-            )
-          }
-        )
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        "button",
-        {
-          type: "button",
-          className: "btn btn-secondary btn-sm whitespace-nowrap",
-          onClick: getCurrentLocation,
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-location-dot mr-1" }),
-            "Use My Location"
-          ]
-        }
-      )
-    ] }),
-    showSearchResults && searchResults.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-white border border-slate-200 rounded-lg shadow-lg max-h-60 overflow-y-auto z-10 relative", children: searchResults.map((result, index) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-      "button",
-      {
-        type: "button",
-        className: "w-full text-left px-4 py-2 hover:bg-slate-50 border-b border-slate-100 last:border-0 transition-colors flex items-start gap-2",
-        onClick: () => selectSearchResult(result),
-        children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-map-pin text-gold-500 mt-1" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-sm font-medium text-navy-900", children: result.display_name.split(",")[0] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-slate-500", children: result.display_name.split(",").slice(1).join(",").trim() })
-          ] })
-        ]
-      },
-      index
-    )) }),
-    onRadiusChange && showRadiusCircle && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 px-1", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "text-xs font-medium text-slate-600 whitespace-nowrap", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-circle-notch text-gold-500 mr-1" }),
-        "Geofence"
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "input",
-        {
-          type: "range",
-          min: 10,
-          max: 500,
-          step: 10,
-          value: radius,
-          onChange: (e2) => onRadiusChange(parseInt(e2.target.value)),
-          className: "flex-1 accent-gold-500"
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs font-semibold text-navy-900 tabular-nums w-12 text-right", children: [
-        radius,
-        "m"
-      ] })
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "div",
-        {
-          ref: mapContainerRef,
-          className: "h-[400px] rounded-xl overflow-hidden border border-slate-200 bg-slate-900",
-          style: { width: "100%", minHeight: 400 }
-        }
-      ),
-      !mapLoaded && !mapError && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute inset-0 flex items-center justify-center bg-slate-900/80 rounded-xl", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-center", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-spinner fa-spin text-3xl text-gold-500 mb-2" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-white/70", children: "Loading satellite map..." })
-      ] }) }),
-      mapError && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute inset-0 flex items-center justify-center bg-slate-900/90 rounded-xl", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-center p-6", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-exclamation-triangle text-4xl text-red-400 mb-3" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-white font-medium mb-1", children: "Map failed to load" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-white/60 mb-3", children: mapError }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-primary btn-sm",
-            onClick: () => window.location.reload(),
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-sync mr-1" }),
-              " Reload Page"
-            ]
-          }
-        )
-      ] }) }),
-      mapLoaded && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "absolute bottom-3 left-1/2 -translate-x-1/2 bg-black/70 backdrop-blur-sm px-4 py-2 rounded-lg shadow-md text-xs text-white/80 border border-white/10", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-hand-pointer text-gold-400 mr-1" }),
-        "Click on the map to set location • Drag marker to adjust"
-      ] }),
-      showRadiusCircle && position && radius > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "absolute top-3 left-3 bg-black/70 backdrop-blur-sm px-3 py-1.5 rounded-lg shadow-md text-xs text-white/90 border border-gold-500/30 flex items-center gap-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-block w-3 h-3 rounded-full border-2 border-dashed border-gold-400" }),
-        "Geofence: ",
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-semibold text-gold-300", children: [
-          radius,
-          "m"
-        ] })
-      ] })
-    ] }),
-    position && /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "div",
-      {
-        className: `rounded-lg p-3 border ${isConfirmed ? "bg-emerald-50 border-emerald-200" : "bg-amber-50 border-amber-200"}`,
-        children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "p",
-              {
-                className: `text-sm font-medium ${isConfirmed ? "text-emerald-700" : "text-amber-700"}`,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "i",
-                    {
-                      className: `fas ${isConfirmed ? "fa-check-circle" : "fa-eye"} mr-1`
-                    }
-                  ),
-                  isConfirmed ? "Location saved" : "Preview — not saved yet"
-                ]
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "p",
-              {
-                className: `text-xs ${isConfirmed ? "text-emerald-600" : "text-amber-600"}`,
-                children: [
-                  "Lat: ",
-                  position[0].toFixed(6),
-                  ", Lng: ",
-                  position[1].toFixed(6)
-                ]
-              }
-            ),
-            venueName && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "p",
-              {
-                className: `text-xs ${isConfirmed ? "text-emerald-600" : "text-amber-600"}`,
-                children: [
-                  "Venue: ",
-                  venueName
-                ]
-              }
-            ),
-            showRadiusCircle && radius > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "p",
-              {
-                className: `text-xs ${isConfirmed ? "text-emerald-600" : "text-amber-600"}`,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-circle-notch mr-1" }),
-                  "Geofence: ",
-                  radius,
-                  "m radius"
-                ]
-              }
-            ),
-            !isConfirmed && (latitude || longitude) && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-amber-700 mt-1", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-exclamation-triangle mr-1" }),
-              "This differs from the saved location. Click",
-              " ",
-              /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: "Confirm" }),
-              " to update."
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
-            !isConfirmed && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-success btn-sm",
-                onClick: confirmCurrentPosition,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-check mr-1" }),
-                  "Confirm Location"
-                ]
-              }
-            ),
-            isConfirmed && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs text-emerald-600 flex items-center", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-check-circle mr-1" }),
-              "Saved"
-            ] })
-          ] })
-        ] })
-      }
-    ),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-2", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-slate-400 self-center", children: "📍 Quick preview:" }),
-      quickVenues.map((place, index) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "button",
-        {
-          type: "button",
-          className: `px-3 py-1 rounded-full text-xs transition-colors ${position && position[0] === place.lat && position[1] === place.lng ? "bg-gold-500 text-white" : "bg-slate-100 hover:bg-slate-200 text-slate-600"}`,
-          onClick: () => previewQuickVenue(place),
-          children: place.label
-        },
-        index
-      ))
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-blue-50 rounded-lg p-3 border border-blue-200", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-2", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-info-circle text-blue-500 mt-0.5" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-blue-700 font-medium", children: "Opol Community College" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-blue-600", children: "Poblacion, Opol, Misamis Oriental, Philippines" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-blue-500 mt-1", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-lightbulb mr-1" }),
-          "Click on the map, drag the marker, or preview a quick place — then click ",
-          /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: "Confirm Location" }),
-          " to save it. The",
-          " ",
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-gold-600 font-medium", children: "gold dashed circle" }),
-          " ",
-          "shows the geofence boundary."
-        ] })
-      ] })
-    ] }) })
-  ] });
-};
-const phtTime = (value) => value ? new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "medium", hour12: true }).format(new Date(value)) : "—";
-function phtInput(value) {
-  if (!value) return "";
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(value));
-  const get = (type) => parts.find((p2) => p2.type === type)?.value;
-  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
-}
-const phtInstant = (value) => (/* @__PURE__ */ new Date(value + "+08:00")).toISOString();
-function SessionEditor({ session, onSaved }) {
-  const [open, setOpen] = reactExports.useState(false), [form, setForm] = reactExports.useState({}), [busy, setBusy] = reactExports.useState(false), [error, setError] = reactExports.useState("");
-  const lock = reactExports.useRef(false);
-  const field = (name, value) => setForm((v2) => ({ ...v2, [name]: value }));
-  async function save(e2) {
-    e2.preventDefault();
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await secureRequest(`/attendance/sessions/${session.id}`, "PUT", { ...form, scheduled_start: phtInstant(form.scheduled_start), scheduled_end: phtInstant(form.scheduled_end) });
-      setOpen(false);
-      onSaved();
-    } catch (error2) {
-      setError(error2.message);
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
-  }
-  if (!session) return null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "border rounded p-3", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy, onClick: () => {
-      setForm({ expected_version: session.rules_version ?? 1, description: session.description || "", scheduled_start: phtInput(session.scheduled_start || session.start_time), scheduled_end: phtInput(session.scheduled_end || session.end_time), grace_period_minutes: session.grace_period_minutes ?? 15, require_location: !!session.require_location, latitude: session.latitude == null ? null : Number(session.latitude), longitude: session.longitude == null ? null : Number(session.longitude), geofence_radius: session.geofence_radius ?? 100, reason: "" });
-      setError("");
-      setOpen((v2) => !v2);
-    }, children: open ? "Close session editor" : "Edit session time / place" }),
-    open && /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: save, className: "space-y-3 mt-3", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: "All times are Philippine time. Actual attendance timestamps are preserved. Older downloaded rules require review after an edit." }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
-        "Description",
-        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", value: form.description, onChange: (e2) => field("description", e2.target.value), maxLength: 500 })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
-        "Time-in starts",
-        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", type: "datetime-local", required: true, value: form.scheduled_start, onChange: (e2) => field("scheduled_start", e2.target.value) })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
-        "Time-out opens / session ends",
-        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", type: "datetime-local", required: true, value: form.scheduled_end, min: form.scheduled_start, onChange: (e2) => field("scheduled_end", e2.target.value) })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
-        "Late grace (minutes)",
-        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", type: "number", min: 0, max: 120, required: true, value: form.grace_period_minutes, onChange: (e2) => field("grace_period_minutes", Number(e2.target.value)) })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "checkbox", checked: form.require_location, onChange: (e2) => field("require_location", e2.target.checked) }),
-        "Require location at both scans"
-      ] }),
-      form.require_location && /* @__PURE__ */ jsxRuntimeExports.jsx(LocationPicker, { latitude: form.latitude, longitude: form.longitude, radius: form.geofence_radius, onLocationSelect: (latitude, longitude) => setForm((v2) => ({ ...v2, latitude, longitude })), onRadiusChange: (radius) => field("geofence_radius", radius) }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
-        "Geofence radius (metres)",
-        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", type: "number", min: 10, max: 1e3, value: form.geofence_radius, onChange: (e2) => field("geofence_radius", Number(e2.target.value)) })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
-        "Reason for edit",
-        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", required: true, minLength: 3, maxLength: 500, value: form.reason, onChange: (e2) => field("reason", e2.target.value) })
-      ] }),
-      error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", children: error }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-primary", disabled: busy, children: busy ? "Saving…" : "Save session changes" })
-    ] })
-  ] });
-}
-const attendanceStatuses = ["all", "present", "late", "absent", "excused", "not_recorded"];
-const attendanceLabel = (value) => ({ all: "All", present: "Present", late: "Late", absent: "Absent", excused: "Excused", not_recorded: "Not recorded" })[value] ?? value;
-function classRecordRows(students, logs) {
-  const byStudent = /* @__PURE__ */ new Map();
-  for (const log2 of logs) {
-    const previous = byStudent.get(Number(log2.student_id));
-    if (!previous || log2.id > previous.id) byStudent.set(Number(log2.student_id), log2);
-  }
-  return students.map((student) => {
-    const log2 = byStudent.get(Number(student.id));
-    return { student, log: log2, status: log2 ? log2.attendance_mark || log2.status || "not_recorded" : "not_recorded" };
-  });
-}
-function filterClassRecordRows(rows, search, status) {
-  const words = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  return rows.filter((row) => {
-    const { student } = row;
-    const text = [student.student_id, student.user?.first_name, student.user?.middle_name, student.user?.last_name].filter(Boolean).join(" ").toLocaleLowerCase();
-    return (status === "all" || row.status === status) && words.every((word) => text.includes(word));
-  });
-}
-var reactDomExports = requireReactDom();
-function _extends$2() {
-  return _extends$2 = Object.assign ? Object.assign.bind() : function(n2) {
-    for (var e2 = 1; e2 < arguments.length; e2++) {
-      var t2 = arguments[e2];
-      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
-    }
-    return n2;
-  }, _extends$2.apply(null, arguments);
-}
-var Action;
-(function(Action2) {
-  Action2["Pop"] = "POP";
-  Action2["Push"] = "PUSH";
-  Action2["Replace"] = "REPLACE";
-})(Action || (Action = {}));
-const PopStateEventType = "popstate";
-function createBrowserHistory(options) {
-  if (options === void 0) {
-    options = {};
-  }
-  function createBrowserLocation(window2, globalHistory) {
-    let {
-      pathname,
-      search,
-      hash
-    } = window2.location;
-    return createLocation(
-      "",
-      {
-        pathname,
-        search,
-        hash
-      },
-      // state defaults to `null` because `window.history.state` does
-      globalHistory.state && globalHistory.state.usr || null,
-      globalHistory.state && globalHistory.state.key || "default"
-    );
-  }
-  function createBrowserHref(window2, to) {
-    return typeof to === "string" ? to : createPath(to);
-  }
-  return getUrlBasedHistory(createBrowserLocation, createBrowserHref, null, options);
-}
-function invariant(value, message) {
-  if (value === false || value === null || typeof value === "undefined") {
-    throw new Error(message);
-  }
-}
-function warning(cond, message) {
-  if (!cond) {
-    if (typeof console !== "undefined") console.warn(message);
-    try {
-      throw new Error(message);
-    } catch (e2) {
-    }
-  }
-}
-function createKey() {
-  return Math.random().toString(36).substr(2, 8);
-}
-function getHistoryState(location, index) {
-  return {
-    usr: location.state,
-    key: location.key,
-    idx: index
-  };
-}
-function createLocation(current, to, state, key) {
-  if (state === void 0) {
-    state = null;
-  }
-  let location = _extends$2({
-    pathname: typeof current === "string" ? current : current.pathname,
-    search: "",
-    hash: ""
-  }, typeof to === "string" ? parsePath(to) : to, {
-    state,
-    // TODO: This could be cleaned up.  push/replace should probably just take
-    // full Locations now and avoid the need to run through this flow at all
-    // But that's a pretty big refactor to the current test suite so going to
-    // keep as is for the time being and just let any incoming keys take precedence
-    key: to && to.key || key || createKey()
-  });
-  return location;
-}
-function createPath(_ref) {
-  let {
-    pathname = "/",
-    search = "",
-    hash = ""
-  } = _ref;
-  if (search && search !== "?") pathname += search.charAt(0) === "?" ? search : "?" + search;
-  if (hash && hash !== "#") pathname += hash.charAt(0) === "#" ? hash : "#" + hash;
-  return pathname;
-}
-function parsePath(path) {
-  let parsedPath = {};
-  if (path) {
-    let hashIndex = path.indexOf("#");
-    if (hashIndex >= 0) {
-      parsedPath.hash = path.substr(hashIndex);
-      path = path.substr(0, hashIndex);
-    }
-    let searchIndex = path.indexOf("?");
-    if (searchIndex >= 0) {
-      parsedPath.search = path.substr(searchIndex);
-      path = path.substr(0, searchIndex);
-    }
-    if (path) {
-      parsedPath.pathname = path;
-    }
-  }
-  return parsedPath;
-}
-function getUrlBasedHistory(getLocation, createHref, validateLocation, options) {
-  if (options === void 0) {
-    options = {};
-  }
-  let {
-    window: window2 = document.defaultView,
-    v5Compat = false
-  } = options;
-  let globalHistory = window2.history;
-  let action = Action.Pop;
-  let listener = null;
-  let index = getIndex();
-  if (index == null) {
-    index = 0;
-    globalHistory.replaceState(_extends$2({}, globalHistory.state, {
-      idx: index
-    }), "");
-  }
-  function getIndex() {
-    let state = globalHistory.state || {
-      idx: null
-    };
-    return state.idx;
-  }
-  function handlePop() {
-    action = Action.Pop;
-    let nextIndex = getIndex();
-    let delta = nextIndex == null ? null : nextIndex - index;
-    index = nextIndex;
-    if (listener) {
-      listener({
-        action,
-        location: history.location,
-        delta
-      });
-    }
-  }
-  function push(to, state) {
-    action = Action.Push;
-    let location = createLocation(history.location, to, state);
-    index = getIndex() + 1;
-    let historyState = getHistoryState(location, index);
-    let url = history.createHref(location);
-    try {
-      globalHistory.pushState(historyState, "", url);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "DataCloneError") {
-        throw error;
-      }
-      window2.location.assign(url);
-    }
-    if (v5Compat && listener) {
-      listener({
-        action,
-        location: history.location,
-        delta: 1
-      });
-    }
-  }
-  function replace(to, state) {
-    action = Action.Replace;
-    let location = createLocation(history.location, to, state);
-    index = getIndex();
-    let historyState = getHistoryState(location, index);
-    let url = history.createHref(location);
-    globalHistory.replaceState(historyState, "", url);
-    if (v5Compat && listener) {
-      listener({
-        action,
-        location: history.location,
-        delta: 0
-      });
-    }
-  }
-  function createURL(to) {
-    let base = window2.location.origin !== "null" ? window2.location.origin : window2.location.href;
-    let href = typeof to === "string" ? to : createPath(to);
-    href = href.replace(/ $/, "%20");
-    invariant(base, "No window.location.(origin|href) available to create URL for href: " + href);
-    return new URL(href, base);
-  }
-  let history = {
-    get action() {
-      return action;
-    },
-    get location() {
-      return getLocation(window2, globalHistory);
-    },
-    listen(fn) {
-      if (listener) {
-        throw new Error("A history only accepts one active listener");
-      }
-      window2.addEventListener(PopStateEventType, handlePop);
-      listener = fn;
-      return () => {
-        window2.removeEventListener(PopStateEventType, handlePop);
-        listener = null;
-      };
-    },
-    createHref(to) {
-      return createHref(window2, to);
-    },
-    createURL,
-    encodeLocation(to) {
-      let url = createURL(to);
-      return {
-        pathname: url.pathname,
-        search: url.search,
-        hash: url.hash
-      };
-    },
-    push,
-    replace,
-    go(n2) {
-      return globalHistory.go(n2);
-    }
-  };
-  return history;
-}
-var ResultType;
-(function(ResultType2) {
-  ResultType2["data"] = "data";
-  ResultType2["deferred"] = "deferred";
-  ResultType2["redirect"] = "redirect";
-  ResultType2["error"] = "error";
-})(ResultType || (ResultType = {}));
-function matchRoutes(routes, locationArg, basename) {
-  if (basename === void 0) {
-    basename = "/";
-  }
-  return matchRoutesImpl(routes, locationArg, basename);
-}
-function matchRoutesImpl(routes, locationArg, basename, allowPartial) {
-  let location = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
-  let pathname = stripBasename(location.pathname || "/", basename);
-  if (pathname == null) {
-    return null;
-  }
-  let branches = flattenRoutes(routes);
-  rankRouteBranches(branches);
-  let matches = null;
-  let decoded = decodePath(pathname);
-  for (let i2 = 0; matches == null && i2 < branches.length; ++i2) {
-    matches = matchRouteBranch(branches[i2], decoded);
-  }
-  return matches;
-}
-function flattenRoutes(routes, branches, parentsMeta, parentPath) {
-  if (branches === void 0) {
-    branches = [];
-  }
-  if (parentsMeta === void 0) {
-    parentsMeta = [];
-  }
-  if (parentPath === void 0) {
-    parentPath = "";
-  }
-  let flattenRoute = (route, index, relativePath) => {
-    let meta = {
-      relativePath: relativePath === void 0 ? route.path || "" : relativePath,
-      caseSensitive: route.caseSensitive === true,
-      childrenIndex: index,
-      route
-    };
-    if (meta.relativePath.startsWith("/")) {
-      invariant(meta.relativePath.startsWith(parentPath), 'Absolute route path "' + meta.relativePath + '" nested under path ' + ('"' + parentPath + '" is not valid. An absolute child route path ') + "must start with the combined path of all its parent routes.");
-      meta.relativePath = meta.relativePath.slice(parentPath.length);
-    }
-    let path = joinPaths([parentPath, meta.relativePath]);
-    let routesMeta = parentsMeta.concat(meta);
-    if (route.children && route.children.length > 0) {
-      invariant(
-        // Our types know better, but runtime JS may not!
-        // @ts-expect-error
-        route.index !== true,
-        "Index routes must not have child routes. Please remove " + ('all child routes from route path "' + path + '".')
-      );
-      flattenRoutes(route.children, branches, routesMeta, path);
-    }
-    if (route.path == null && !route.index) {
-      return;
-    }
-    branches.push({
-      path,
-      score: computeScore(path, route.index),
-      routesMeta
-    });
-  };
-  routes.forEach((route, index) => {
-    var _route$path;
-    if (route.path === "" || !((_route$path = route.path) != null && _route$path.includes("?"))) {
-      flattenRoute(route, index);
-    } else {
-      for (let exploded of explodeOptionalSegments(route.path)) {
-        flattenRoute(route, index, exploded);
-      }
-    }
-  });
-  return branches;
-}
-function explodeOptionalSegments(path) {
-  let segments = path.split("/");
-  if (segments.length === 0) return [];
-  let [first, ...rest] = segments;
-  let isOptional = first.endsWith("?");
-  let required = first.replace(/\?$/, "");
-  if (rest.length === 0) {
-    return isOptional ? [required, ""] : [required];
-  }
-  let restExploded = explodeOptionalSegments(rest.join("/"));
-  let result = [];
-  result.push(...restExploded.map((subpath) => subpath === "" ? required : [required, subpath].join("/")));
-  if (isOptional) {
-    result.push(...restExploded);
-  }
-  return result.map((exploded) => path.startsWith("/") && exploded === "" ? "/" : exploded);
-}
-function rankRouteBranches(branches) {
-  branches.sort((a2, b) => a2.score !== b.score ? b.score - a2.score : compareIndexes(a2.routesMeta.map((meta) => meta.childrenIndex), b.routesMeta.map((meta) => meta.childrenIndex)));
-}
-const paramRe = /^:[\w-]+$/;
-const dynamicSegmentValue = 3;
-const indexRouteValue = 2;
-const emptySegmentValue = 1;
-const staticSegmentValue = 10;
-const splatPenalty = -2;
-const isSplat = (s2) => s2 === "*";
-function computeScore(path, index) {
-  let segments = path.split("/");
-  let initialScore = segments.length;
-  if (segments.some(isSplat)) {
-    initialScore += splatPenalty;
-  }
-  if (index) {
-    initialScore += indexRouteValue;
-  }
-  return segments.filter((s2) => !isSplat(s2)).reduce((score, segment) => score + (paramRe.test(segment) ? dynamicSegmentValue : segment === "" ? emptySegmentValue : staticSegmentValue), initialScore);
-}
-function compareIndexes(a2, b) {
-  let siblings = a2.length === b.length && a2.slice(0, -1).every((n2, i2) => n2 === b[i2]);
-  return siblings ? (
-    // If two routes are siblings, we should try to match the earlier sibling
-    // first. This allows people to have fine-grained control over the matching
-    // behavior by simply putting routes with identical paths in the order they
-    // want them tried.
-    a2[a2.length - 1] - b[b.length - 1]
-  ) : (
-    // Otherwise, it doesn't really make sense to rank non-siblings by index,
-    // so they sort equally.
-    0
-  );
-}
-function matchRouteBranch(branch, pathname, allowPartial) {
-  let {
-    routesMeta
-  } = branch;
-  let matchedParams = {};
-  let matchedPathname = "/";
-  let matches = [];
-  for (let i2 = 0; i2 < routesMeta.length; ++i2) {
-    let meta = routesMeta[i2];
-    let end = i2 === routesMeta.length - 1;
-    let remainingPathname = matchedPathname === "/" ? pathname : pathname.slice(matchedPathname.length) || "/";
-    let match = matchPath({
-      path: meta.relativePath,
-      caseSensitive: meta.caseSensitive,
-      end
-    }, remainingPathname);
-    let route = meta.route;
-    if (!match) {
-      return null;
-    }
-    Object.assign(matchedParams, match.params);
-    matches.push({
-      // TODO: Can this as be avoided?
-      params: matchedParams,
-      pathname: joinPaths([matchedPathname, match.pathname]),
-      pathnameBase: normalizePathname(joinPaths([matchedPathname, match.pathnameBase])),
-      route
-    });
-    if (match.pathnameBase !== "/") {
-      matchedPathname = joinPaths([matchedPathname, match.pathnameBase]);
-    }
-  }
-  return matches;
-}
-function matchPath(pattern, pathname) {
-  if (typeof pattern === "string") {
-    pattern = {
-      path: pattern,
-      caseSensitive: false,
-      end: true
-    };
-  }
-  let [matcher, compiledParams] = compilePath(pattern.path, pattern.caseSensitive, pattern.end);
-  let match = pathname.match(matcher);
-  if (!match) return null;
-  let matchedPathname = match[0];
-  let pathnameBase = matchedPathname.replace(/(.)\/+$/, "$1");
-  let captureGroups = match.slice(1);
-  let params = compiledParams.reduce((memo, _ref, index) => {
-    let {
-      paramName,
-      isOptional
-    } = _ref;
-    if (paramName === "*") {
-      let splatValue = captureGroups[index] || "";
-      pathnameBase = matchedPathname.slice(0, matchedPathname.length - splatValue.length).replace(/(.)\/+$/, "$1");
-    }
-    const value = captureGroups[index];
-    if (isOptional && !value) {
-      memo[paramName] = void 0;
-    } else {
-      memo[paramName] = (value || "").replace(/%2F/g, "/");
-    }
-    return memo;
-  }, {});
-  return {
-    params,
-    pathname: matchedPathname,
-    pathnameBase,
-    pattern
-  };
-}
-function compilePath(path, caseSensitive, end) {
-  if (caseSensitive === void 0) {
-    caseSensitive = false;
-  }
-  if (end === void 0) {
-    end = true;
-  }
-  warning(path === "*" || !path.endsWith("*") || path.endsWith("/*"), 'Route path "' + path + '" will be treated as if it were ' + ('"' + path.replace(/\*$/, "/*") + '" because the `*` character must ') + "always follow a `/` in the pattern. To get rid of this warning, " + ('please change the route path to "' + path.replace(/\*$/, "/*") + '".'));
-  let params = [];
-  let regexpSource = "^" + path.replace(/\/*\*?$/, "").replace(/^\/*/, "/").replace(/[\\.*+^${}|()[\]]/g, "\\$&").replace(/\/:([\w-]+)(\?)?/g, (_2, paramName, isOptional) => {
-    params.push({
-      paramName,
-      isOptional: isOptional != null
-    });
-    return isOptional ? "/?([^\\/]+)?" : "/([^\\/]+)";
-  });
-  if (path.endsWith("*")) {
-    params.push({
-      paramName: "*"
-    });
-    regexpSource += path === "*" || path === "/*" ? "(.*)$" : "(?:\\/(.+)|\\/*)$";
-  } else if (end) {
-    regexpSource += "\\/*$";
-  } else if (path !== "" && path !== "/") {
-    regexpSource += "(?:(?=\\/|$))";
-  } else ;
-  let matcher = new RegExp(regexpSource, caseSensitive ? void 0 : "i");
-  return [matcher, params];
-}
-function decodePath(value) {
-  try {
-    return value.split("/").map((v2) => decodeURIComponent(v2).replace(/\//g, "%2F")).join("/");
-  } catch (error) {
-    warning(false, 'The URL path "' + value + '" could not be decoded because it is is a malformed URL segment. This is probably due to a bad percent ' + ("encoding (" + error + ")."));
-    return value;
-  }
-}
-function stripBasename(pathname, basename) {
-  if (basename === "/") return pathname;
-  if (!pathname.toLowerCase().startsWith(basename.toLowerCase())) {
-    return null;
-  }
-  let startIndex = basename.endsWith("/") ? basename.length - 1 : basename.length;
-  let nextChar = pathname.charAt(startIndex);
-  if (nextChar && nextChar !== "/") {
-    return null;
-  }
-  return pathname.slice(startIndex) || "/";
-}
-function resolvePath(to, fromPathname) {
-  if (fromPathname === void 0) {
-    fromPathname = "/";
-  }
-  let {
-    pathname: toPathname,
-    search = "",
-    hash = ""
-  } = typeof to === "string" ? parsePath(to) : to;
-  let pathname;
-  if (toPathname) {
-    toPathname = removeDoubleSlashes(toPathname);
-    if (toPathname.startsWith("/")) {
-      pathname = resolvePathname(toPathname.substring(1), "/");
-    } else {
-      pathname = resolvePathname(toPathname, fromPathname);
-    }
-  } else {
-    pathname = fromPathname;
-  }
-  return {
-    pathname,
-    search: normalizeSearch(search),
-    hash: normalizeHash(hash)
-  };
-}
-function resolvePathname(relativePath, fromPathname) {
-  let segments = fromPathname.replace(/\/+$/, "").split("/");
-  let relativeSegments = relativePath.split("/");
-  relativeSegments.forEach((segment) => {
-    if (segment === "..") {
-      if (segments.length > 1) segments.pop();
-    } else if (segment !== ".") {
-      segments.push(segment);
-    }
-  });
-  return segments.length > 1 ? segments.join("/") : "/";
-}
-function getInvalidPathError(char, field, dest, path) {
-  return "Cannot include a '" + char + "' character in a manually specified " + ("`to." + field + "` field [" + JSON.stringify(path) + "].  Please separate it out to the ") + ("`to." + dest + "` field. Alternatively you may provide the full path as ") + 'a string in <Link to="..."> and the router will parse it for you.';
-}
-function getPathContributingMatches(matches) {
-  return matches.filter((match, index) => index === 0 || match.route.path && match.route.path.length > 0);
-}
-function getResolveToMatches(matches, v7_relativeSplatPath) {
-  let pathMatches = getPathContributingMatches(matches);
-  if (v7_relativeSplatPath) {
-    return pathMatches.map((match, idx) => idx === pathMatches.length - 1 ? match.pathname : match.pathnameBase);
-  }
-  return pathMatches.map((match) => match.pathnameBase);
-}
-function resolveTo(toArg, routePathnames, locationPathname, isPathRelative) {
-  if (isPathRelative === void 0) {
-    isPathRelative = false;
-  }
-  let to;
-  if (typeof toArg === "string") {
-    to = parsePath(toArg);
-  } else {
-    to = _extends$2({}, toArg);
-    invariant(!to.pathname || !to.pathname.includes("?"), getInvalidPathError("?", "pathname", "search", to));
-    invariant(!to.pathname || !to.pathname.includes("#"), getInvalidPathError("#", "pathname", "hash", to));
-    invariant(!to.search || !to.search.includes("#"), getInvalidPathError("#", "search", "hash", to));
-  }
-  let isEmptyPath = toArg === "" || to.pathname === "";
-  let toPathname = isEmptyPath ? "/" : to.pathname;
-  let from;
-  if (toPathname == null) {
-    from = locationPathname;
-  } else {
-    let routePathnameIndex = routePathnames.length - 1;
-    if (!isPathRelative && toPathname.startsWith("..")) {
-      let toSegments = toPathname.split("/");
-      while (toSegments[0] === "..") {
-        toSegments.shift();
-        routePathnameIndex -= 1;
-      }
-      to.pathname = toSegments.join("/");
-    }
-    from = routePathnameIndex >= 0 ? routePathnames[routePathnameIndex] : "/";
-  }
-  let path = resolvePath(to, from);
-  let hasExplicitTrailingSlash = toPathname && toPathname !== "/" && toPathname.endsWith("/");
-  let hasCurrentTrailingSlash = (isEmptyPath || toPathname === ".") && locationPathname.endsWith("/");
-  if (!path.pathname.endsWith("/") && (hasExplicitTrailingSlash || hasCurrentTrailingSlash)) {
-    path.pathname += "/";
-  }
-  return path;
-}
-const removeDoubleSlashes = (path) => path.replace(/\/\/+/g, "/");
-const joinPaths = (paths) => removeDoubleSlashes(paths.join("/"));
-const normalizePathname = (pathname) => pathname.replace(/\/+$/, "").replace(/^\/*/, "/");
-const normalizeSearch = (search) => !search || search === "?" ? "" : search.startsWith("?") ? search : "?" + search;
-const normalizeHash = (hash) => !hash || hash === "#" ? "" : hash.startsWith("#") ? hash : "#" + hash;
-function isRouteErrorResponse(error) {
-  return error != null && typeof error.status === "number" && typeof error.statusText === "string" && typeof error.internal === "boolean" && "data" in error;
-}
-const validMutationMethodsArr = ["post", "put", "patch", "delete"];
-new Set(validMutationMethodsArr);
-const validRequestMethodsArr = ["get", ...validMutationMethodsArr];
-new Set(validRequestMethodsArr);
-function _extends$1() {
-  return _extends$1 = Object.assign ? Object.assign.bind() : function(n2) {
-    for (var e2 = 1; e2 < arguments.length; e2++) {
-      var t2 = arguments[e2];
-      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
-    }
-    return n2;
-  }, _extends$1.apply(null, arguments);
-}
-const DataRouterContext = /* @__PURE__ */ reactExports.createContext(null);
-const DataRouterStateContext = /* @__PURE__ */ reactExports.createContext(null);
-const NavigationContext = /* @__PURE__ */ reactExports.createContext(null);
-const LocationContext = /* @__PURE__ */ reactExports.createContext(null);
-const RouteContext = /* @__PURE__ */ reactExports.createContext({
-  outlet: null,
-  matches: [],
-  isDataRoute: false
-});
-const RouteErrorContext = /* @__PURE__ */ reactExports.createContext(null);
-function useHref(to, _temp) {
-  let {
-    relative
-  } = _temp === void 0 ? {} : _temp;
-  !useInRouterContext() ? invariant(false) : void 0;
-  let {
-    basename,
-    navigator: navigator2
-  } = reactExports.useContext(NavigationContext);
-  let {
-    hash,
-    pathname,
-    search
-  } = useResolvedPath(to, {
-    relative
-  });
-  let joinedPathname = pathname;
-  if (basename !== "/") {
-    joinedPathname = pathname === "/" ? basename : joinPaths([basename, pathname]);
-  }
-  return navigator2.createHref({
-    pathname: joinedPathname,
-    search,
-    hash
-  });
-}
-function useInRouterContext() {
-  return reactExports.useContext(LocationContext) != null;
-}
-function useLocation() {
-  !useInRouterContext() ? invariant(false) : void 0;
-  return reactExports.useContext(LocationContext).location;
-}
-function useIsomorphicLayoutEffect(cb) {
-  let isStatic = reactExports.useContext(NavigationContext).static;
-  if (!isStatic) {
-    reactExports.useLayoutEffect(cb);
-  }
-}
-function useNavigate() {
-  let {
-    isDataRoute
-  } = reactExports.useContext(RouteContext);
-  return isDataRoute ? useNavigateStable() : useNavigateUnstable();
-}
-function useNavigateUnstable() {
-  !useInRouterContext() ? invariant(false) : void 0;
-  let dataRouterContext = reactExports.useContext(DataRouterContext);
-  let {
-    basename,
-    future,
-    navigator: navigator2
-  } = reactExports.useContext(NavigationContext);
-  let {
-    matches
-  } = reactExports.useContext(RouteContext);
-  let {
-    pathname: locationPathname
-  } = useLocation();
-  let routePathnamesJson = JSON.stringify(getResolveToMatches(matches, future.v7_relativeSplatPath));
-  let activeRef = reactExports.useRef(false);
-  useIsomorphicLayoutEffect(() => {
-    activeRef.current = true;
-  });
-  let navigate = reactExports.useCallback(function(to, options) {
-    if (options === void 0) {
-      options = {};
-    }
-    if (!activeRef.current) return;
-    if (typeof to === "number") {
-      navigator2.go(to);
-      return;
-    }
-    let path = resolveTo(to, JSON.parse(routePathnamesJson), locationPathname, options.relative === "path");
-    if (dataRouterContext == null && basename !== "/") {
-      path.pathname = path.pathname === "/" ? basename : joinPaths([basename, path.pathname]);
-    }
-    (!!options.replace ? navigator2.replace : navigator2.push)(path, options.state, options);
-  }, [basename, navigator2, routePathnamesJson, locationPathname, dataRouterContext]);
-  return navigate;
-}
-const OutletContext = /* @__PURE__ */ reactExports.createContext(null);
-function useOutlet(context) {
-  let outlet = reactExports.useContext(RouteContext).outlet;
-  if (outlet) {
-    return /* @__PURE__ */ reactExports.createElement(OutletContext.Provider, {
-      value: context
-    }, outlet);
-  }
-  return outlet;
-}
-function useParams() {
-  let {
-    matches
-  } = reactExports.useContext(RouteContext);
-  let routeMatch = matches[matches.length - 1];
-  return routeMatch ? routeMatch.params : {};
-}
-function useResolvedPath(to, _temp2) {
-  let {
-    relative
-  } = _temp2 === void 0 ? {} : _temp2;
-  let {
-    future
-  } = reactExports.useContext(NavigationContext);
-  let {
-    matches
-  } = reactExports.useContext(RouteContext);
-  let {
-    pathname: locationPathname
-  } = useLocation();
-  let routePathnamesJson = JSON.stringify(getResolveToMatches(matches, future.v7_relativeSplatPath));
-  return reactExports.useMemo(() => resolveTo(to, JSON.parse(routePathnamesJson), locationPathname, relative === "path"), [to, routePathnamesJson, locationPathname, relative]);
-}
-function useRoutes(routes, locationArg) {
-  return useRoutesImpl(routes, locationArg);
-}
-function useRoutesImpl(routes, locationArg, dataRouterState, future) {
-  !useInRouterContext() ? invariant(false) : void 0;
-  let {
-    navigator: navigator2
-  } = reactExports.useContext(NavigationContext);
-  let {
-    matches: parentMatches
-  } = reactExports.useContext(RouteContext);
-  let routeMatch = parentMatches[parentMatches.length - 1];
-  let parentParams = routeMatch ? routeMatch.params : {};
-  routeMatch ? routeMatch.pathname : "/";
-  let parentPathnameBase = routeMatch ? routeMatch.pathnameBase : "/";
-  routeMatch && routeMatch.route;
-  let locationFromContext = useLocation();
-  let location;
-  if (locationArg) {
-    var _parsedLocationArg$pa;
-    let parsedLocationArg = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
-    !(parentPathnameBase === "/" || ((_parsedLocationArg$pa = parsedLocationArg.pathname) == null ? void 0 : _parsedLocationArg$pa.startsWith(parentPathnameBase))) ? invariant(false) : void 0;
-    location = parsedLocationArg;
-  } else {
-    location = locationFromContext;
-  }
-  let pathname = location.pathname || "/";
-  let remainingPathname = pathname;
-  if (parentPathnameBase !== "/") {
-    let parentSegments = parentPathnameBase.replace(/^\//, "").split("/");
-    let segments = pathname.replace(/^\//, "").split("/");
-    remainingPathname = "/" + segments.slice(parentSegments.length).join("/");
-  }
-  let matches = matchRoutes(routes, {
-    pathname: remainingPathname
-  });
-  let renderedMatches = _renderMatches(matches && matches.map((match) => Object.assign({}, match, {
-    params: Object.assign({}, parentParams, match.params),
-    pathname: joinPaths([
-      parentPathnameBase,
-      // Re-encode pathnames that were decoded inside matchRoutes
-      navigator2.encodeLocation ? navigator2.encodeLocation(match.pathname).pathname : match.pathname
-    ]),
-    pathnameBase: match.pathnameBase === "/" ? parentPathnameBase : joinPaths([
-      parentPathnameBase,
-      // Re-encode pathnames that were decoded inside matchRoutes
-      navigator2.encodeLocation ? navigator2.encodeLocation(match.pathnameBase).pathname : match.pathnameBase
-    ])
-  })), parentMatches, dataRouterState, future);
-  if (locationArg && renderedMatches) {
-    return /* @__PURE__ */ reactExports.createElement(LocationContext.Provider, {
-      value: {
-        location: _extends$1({
-          pathname: "/",
-          search: "",
-          hash: "",
-          state: null,
-          key: "default"
-        }, location),
-        navigationType: Action.Pop
-      }
-    }, renderedMatches);
-  }
-  return renderedMatches;
-}
-function DefaultErrorComponent() {
-  let error = useRouteError();
-  let message = isRouteErrorResponse(error) ? error.status + " " + error.statusText : error instanceof Error ? error.message : JSON.stringify(error);
-  let stack = error instanceof Error ? error.stack : null;
-  let lightgrey = "rgba(200,200,200, 0.5)";
-  let preStyles = {
-    padding: "0.5rem",
-    backgroundColor: lightgrey
-  };
-  let devInfo = null;
-  return /* @__PURE__ */ reactExports.createElement(reactExports.Fragment, null, /* @__PURE__ */ reactExports.createElement("h2", null, "Unexpected Application Error!"), /* @__PURE__ */ reactExports.createElement("h3", {
-    style: {
-      fontStyle: "italic"
-    }
-  }, message), stack ? /* @__PURE__ */ reactExports.createElement("pre", {
-    style: preStyles
-  }, stack) : null, devInfo);
-}
-const defaultErrorElement = /* @__PURE__ */ reactExports.createElement(DefaultErrorComponent, null);
-class RenderErrorBoundary extends reactExports.Component {
-  constructor(props) {
-    super(props);
-    this.state = {
-      location: props.location,
-      revalidation: props.revalidation,
-      error: props.error
-    };
-  }
-  static getDerivedStateFromError(error) {
-    return {
-      error
-    };
-  }
-  static getDerivedStateFromProps(props, state) {
-    if (state.location !== props.location || state.revalidation !== "idle" && props.revalidation === "idle") {
-      return {
-        error: props.error,
-        location: props.location,
-        revalidation: props.revalidation
-      };
-    }
-    return {
-      error: props.error !== void 0 ? props.error : state.error,
-      location: state.location,
-      revalidation: props.revalidation || state.revalidation
-    };
-  }
-  componentDidCatch(error, errorInfo) {
-    console.error("React Router caught the following error during render", error, errorInfo);
-  }
-  render() {
-    return this.state.error !== void 0 ? /* @__PURE__ */ reactExports.createElement(RouteContext.Provider, {
-      value: this.props.routeContext
-    }, /* @__PURE__ */ reactExports.createElement(RouteErrorContext.Provider, {
-      value: this.state.error,
-      children: this.props.component
-    })) : this.props.children;
-  }
-}
-function RenderedRoute(_ref) {
-  let {
-    routeContext,
-    match,
-    children
-  } = _ref;
-  let dataRouterContext = reactExports.useContext(DataRouterContext);
-  if (dataRouterContext && dataRouterContext.static && dataRouterContext.staticContext && (match.route.errorElement || match.route.ErrorBoundary)) {
-    dataRouterContext.staticContext._deepestRenderedBoundaryId = match.route.id;
-  }
-  return /* @__PURE__ */ reactExports.createElement(RouteContext.Provider, {
-    value: routeContext
-  }, children);
-}
-function _renderMatches(matches, parentMatches, dataRouterState, future) {
-  var _dataRouterState;
-  if (parentMatches === void 0) {
-    parentMatches = [];
-  }
-  if (dataRouterState === void 0) {
-    dataRouterState = null;
-  }
-  if (future === void 0) {
-    future = null;
-  }
-  if (matches == null) {
-    var _future;
-    if (!dataRouterState) {
-      return null;
-    }
-    if (dataRouterState.errors) {
-      matches = dataRouterState.matches;
-    } else if ((_future = future) != null && _future.v7_partialHydration && parentMatches.length === 0 && !dataRouterState.initialized && dataRouterState.matches.length > 0) {
-      matches = dataRouterState.matches;
-    } else {
-      return null;
-    }
-  }
-  let renderedMatches = matches;
-  let errors = (_dataRouterState = dataRouterState) == null ? void 0 : _dataRouterState.errors;
-  if (errors != null) {
-    let errorIndex = renderedMatches.findIndex((m2) => m2.route.id && (errors == null ? void 0 : errors[m2.route.id]) !== void 0);
-    !(errorIndex >= 0) ? invariant(false) : void 0;
-    renderedMatches = renderedMatches.slice(0, Math.min(renderedMatches.length, errorIndex + 1));
-  }
-  let renderFallback = false;
-  let fallbackIndex = -1;
-  if (dataRouterState && future && future.v7_partialHydration) {
-    for (let i2 = 0; i2 < renderedMatches.length; i2++) {
-      let match = renderedMatches[i2];
-      if (match.route.HydrateFallback || match.route.hydrateFallbackElement) {
-        fallbackIndex = i2;
-      }
-      if (match.route.id) {
-        let {
-          loaderData,
-          errors: errors2
-        } = dataRouterState;
-        let needsToRunLoader = match.route.loader && loaderData[match.route.id] === void 0 && (!errors2 || errors2[match.route.id] === void 0);
-        if (match.route.lazy || needsToRunLoader) {
-          renderFallback = true;
-          if (fallbackIndex >= 0) {
-            renderedMatches = renderedMatches.slice(0, fallbackIndex + 1);
-          } else {
-            renderedMatches = [renderedMatches[0]];
-          }
-          break;
-        }
-      }
-    }
-  }
-  return renderedMatches.reduceRight((outlet, match, index) => {
-    let error;
-    let shouldRenderHydrateFallback = false;
-    let errorElement = null;
-    let hydrateFallbackElement = null;
-    if (dataRouterState) {
-      error = errors && match.route.id ? errors[match.route.id] : void 0;
-      errorElement = match.route.errorElement || defaultErrorElement;
-      if (renderFallback) {
-        if (fallbackIndex < 0 && index === 0) {
-          warningOnce("route-fallback");
-          shouldRenderHydrateFallback = true;
-          hydrateFallbackElement = null;
-        } else if (fallbackIndex === index) {
-          shouldRenderHydrateFallback = true;
-          hydrateFallbackElement = match.route.hydrateFallbackElement || null;
-        }
-      }
-    }
-    let matches2 = parentMatches.concat(renderedMatches.slice(0, index + 1));
-    let getChildren = () => {
-      let children;
-      if (error) {
-        children = errorElement;
-      } else if (shouldRenderHydrateFallback) {
-        children = hydrateFallbackElement;
-      } else if (match.route.Component) {
-        children = /* @__PURE__ */ reactExports.createElement(match.route.Component, null);
-      } else if (match.route.element) {
-        children = match.route.element;
-      } else {
-        children = outlet;
-      }
-      return /* @__PURE__ */ reactExports.createElement(RenderedRoute, {
-        match,
-        routeContext: {
-          outlet,
-          matches: matches2,
-          isDataRoute: dataRouterState != null
-        },
-        children
-      });
-    };
-    return dataRouterState && (match.route.ErrorBoundary || match.route.errorElement || index === 0) ? /* @__PURE__ */ reactExports.createElement(RenderErrorBoundary, {
-      location: dataRouterState.location,
-      revalidation: dataRouterState.revalidation,
-      component: errorElement,
-      error,
-      children: getChildren(),
-      routeContext: {
-        outlet: null,
-        matches: matches2,
-        isDataRoute: true
-      }
-    }) : getChildren();
-  }, null);
-}
-var DataRouterHook$1 = /* @__PURE__ */ (function(DataRouterHook2) {
-  DataRouterHook2["UseBlocker"] = "useBlocker";
-  DataRouterHook2["UseRevalidator"] = "useRevalidator";
-  DataRouterHook2["UseNavigateStable"] = "useNavigate";
-  return DataRouterHook2;
-})(DataRouterHook$1 || {});
-var DataRouterStateHook$1 = /* @__PURE__ */ (function(DataRouterStateHook2) {
-  DataRouterStateHook2["UseBlocker"] = "useBlocker";
-  DataRouterStateHook2["UseLoaderData"] = "useLoaderData";
-  DataRouterStateHook2["UseActionData"] = "useActionData";
-  DataRouterStateHook2["UseRouteError"] = "useRouteError";
-  DataRouterStateHook2["UseNavigation"] = "useNavigation";
-  DataRouterStateHook2["UseRouteLoaderData"] = "useRouteLoaderData";
-  DataRouterStateHook2["UseMatches"] = "useMatches";
-  DataRouterStateHook2["UseRevalidator"] = "useRevalidator";
-  DataRouterStateHook2["UseNavigateStable"] = "useNavigate";
-  DataRouterStateHook2["UseRouteId"] = "useRouteId";
-  return DataRouterStateHook2;
-})(DataRouterStateHook$1 || {});
-function useDataRouterContext$1(hookName) {
-  let ctx = reactExports.useContext(DataRouterContext);
-  !ctx ? invariant(false) : void 0;
-  return ctx;
-}
-function useDataRouterState(hookName) {
-  let state = reactExports.useContext(DataRouterStateContext);
-  !state ? invariant(false) : void 0;
-  return state;
-}
-function useRouteContext(hookName) {
-  let route = reactExports.useContext(RouteContext);
-  !route ? invariant(false) : void 0;
-  return route;
-}
-function useCurrentRouteId(hookName) {
-  let route = useRouteContext();
-  let thisRoute = route.matches[route.matches.length - 1];
-  !thisRoute.route.id ? invariant(false) : void 0;
-  return thisRoute.route.id;
-}
-function useRouteError() {
-  var _state$errors;
-  let error = reactExports.useContext(RouteErrorContext);
-  let state = useDataRouterState();
-  let routeId = useCurrentRouteId();
-  if (error !== void 0) {
-    return error;
-  }
-  return (_state$errors = state.errors) == null ? void 0 : _state$errors[routeId];
-}
-function useNavigateStable() {
-  let {
-    router
-  } = useDataRouterContext$1(DataRouterHook$1.UseNavigateStable);
-  let id = useCurrentRouteId(DataRouterStateHook$1.UseNavigateStable);
-  let activeRef = reactExports.useRef(false);
-  useIsomorphicLayoutEffect(() => {
-    activeRef.current = true;
-  });
-  let navigate = reactExports.useCallback(function(to, options) {
-    if (options === void 0) {
-      options = {};
-    }
-    if (!activeRef.current) return;
-    if (typeof to === "number") {
-      router.navigate(to);
-    } else {
-      router.navigate(to, _extends$1({
-        fromRouteId: id
-      }, options));
-    }
-  }, [router, id]);
-  return navigate;
-}
-const alreadyWarned$1 = {};
-function warningOnce(key, cond, message) {
-  if (!alreadyWarned$1[key]) {
-    alreadyWarned$1[key] = true;
-  }
-}
-function logV6DeprecationWarnings(renderFuture, routerFuture) {
-  if ((renderFuture == null ? void 0 : renderFuture.v7_startTransition) === void 0) ;
-  if ((renderFuture == null ? void 0 : renderFuture.v7_relativeSplatPath) === void 0 && true) ;
-}
-function Navigate(_ref4) {
-  let {
-    to,
-    replace: replace2,
-    state,
-    relative
-  } = _ref4;
-  !useInRouterContext() ? invariant(false) : void 0;
-  let {
-    future,
-    static: isStatic
-  } = reactExports.useContext(NavigationContext);
-  let {
-    matches
-  } = reactExports.useContext(RouteContext);
-  let {
-    pathname: locationPathname
-  } = useLocation();
-  let navigate = useNavigate();
-  let path = resolveTo(to, getResolveToMatches(matches, future.v7_relativeSplatPath), locationPathname, relative === "path");
-  let jsonPath = JSON.stringify(path);
-  reactExports.useEffect(() => navigate(JSON.parse(jsonPath), {
-    replace: replace2,
-    state,
-    relative
-  }), [navigate, jsonPath, relative, replace2, state]);
-  return null;
-}
-function Outlet(props) {
-  return useOutlet(props.context);
-}
-function Route(_props) {
-  invariant(false);
-}
-function Router(_ref5) {
-  let {
-    basename: basenameProp = "/",
-    children = null,
-    location: locationProp,
-    navigationType = Action.Pop,
-    navigator: navigator2,
-    static: staticProp = false,
-    future
-  } = _ref5;
-  !!useInRouterContext() ? invariant(false) : void 0;
-  let basename = basenameProp.replace(/^\/*/, "/");
-  let navigationContext = reactExports.useMemo(() => ({
-    basename,
-    navigator: navigator2,
-    static: staticProp,
-    future: _extends$1({
-      v7_relativeSplatPath: false
-    }, future)
-  }), [basename, future, navigator2, staticProp]);
-  if (typeof locationProp === "string") {
-    locationProp = parsePath(locationProp);
-  }
-  let {
-    pathname = "/",
-    search = "",
-    hash = "",
-    state = null,
-    key = "default"
-  } = locationProp;
-  let locationContext = reactExports.useMemo(() => {
-    let trailingPathname = stripBasename(pathname, basename);
-    if (trailingPathname == null) {
-      return null;
-    }
-    return {
-      location: {
-        pathname: trailingPathname,
-        search,
-        hash,
-        state,
-        key
-      },
-      navigationType
-    };
-  }, [basename, pathname, search, hash, state, key, navigationType]);
-  if (locationContext == null) {
-    return null;
-  }
-  return /* @__PURE__ */ reactExports.createElement(NavigationContext.Provider, {
-    value: navigationContext
-  }, /* @__PURE__ */ reactExports.createElement(LocationContext.Provider, {
-    children,
-    value: locationContext
-  }));
-}
-function Routes(_ref6) {
-  let {
-    children,
-    location
-  } = _ref6;
-  return useRoutes(createRoutesFromChildren(children), location);
-}
-new Promise(() => {
-});
-function createRoutesFromChildren(children, parentPath) {
-  if (parentPath === void 0) {
-    parentPath = [];
-  }
-  let routes = [];
-  reactExports.Children.forEach(children, (element, index) => {
-    if (!/* @__PURE__ */ reactExports.isValidElement(element)) {
-      return;
-    }
-    let treePath = [...parentPath, index];
-    if (element.type === reactExports.Fragment) {
-      routes.push.apply(routes, createRoutesFromChildren(element.props.children, treePath));
-      return;
-    }
-    !(element.type === Route) ? invariant(false) : void 0;
-    !(!element.props.index || !element.props.children) ? invariant(false) : void 0;
-    let route = {
-      id: element.props.id || treePath.join("-"),
-      caseSensitive: element.props.caseSensitive,
-      element: element.props.element,
-      Component: element.props.Component,
-      index: element.props.index,
-      path: element.props.path,
-      loader: element.props.loader,
-      action: element.props.action,
-      errorElement: element.props.errorElement,
-      ErrorBoundary: element.props.ErrorBoundary,
-      hasErrorBoundary: element.props.ErrorBoundary != null || element.props.errorElement != null,
-      shouldRevalidate: element.props.shouldRevalidate,
-      handle: element.props.handle,
-      lazy: element.props.lazy
-    };
-    if (element.props.children) {
-      route.children = createRoutesFromChildren(element.props.children, treePath);
-    }
-    routes.push(route);
-  });
-  return routes;
-}
-function _extends() {
-  return _extends = Object.assign ? Object.assign.bind() : function(n2) {
-    for (var e2 = 1; e2 < arguments.length; e2++) {
-      var t2 = arguments[e2];
-      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
-    }
-    return n2;
-  }, _extends.apply(null, arguments);
-}
-function _objectWithoutPropertiesLoose(r, e2) {
-  if (null == r) return {};
-  var t2 = {};
-  for (var n2 in r) if ({}.hasOwnProperty.call(r, n2)) {
-    if (-1 !== e2.indexOf(n2)) continue;
-    t2[n2] = r[n2];
-  }
-  return t2;
-}
-function isModifiedEvent(event) {
-  return !!(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey);
-}
-function shouldProcessLinkClick(event, target) {
-  return event.button === 0 && // Ignore everything but left clicks
-  (!target || target === "_self") && // Let browser handle "target=_blank" etc.
-  !isModifiedEvent(event);
-}
-function createSearchParams(init) {
-  if (init === void 0) {
-    init = "";
-  }
-  return new URLSearchParams(typeof init === "string" || Array.isArray(init) || init instanceof URLSearchParams ? init : Object.keys(init).reduce((memo, key) => {
-    let value = init[key];
-    return memo.concat(Array.isArray(value) ? value.map((v2) => [key, v2]) : [[key, value]]);
-  }, []));
-}
-function getSearchParamsForLocation(locationSearch, defaultSearchParams) {
-  let searchParams = createSearchParams(locationSearch);
-  if (defaultSearchParams) {
-    defaultSearchParams.forEach((_2, key) => {
-      if (!searchParams.has(key)) {
-        defaultSearchParams.getAll(key).forEach((value) => {
-          searchParams.append(key, value);
-        });
-      }
-    });
-  }
-  return searchParams;
-}
-const _excluded = ["onClick", "relative", "reloadDocument", "replace", "state", "target", "to", "preventScrollReset", "viewTransition"], _excluded2 = ["aria-current", "caseSensitive", "className", "end", "style", "to", "viewTransition", "children"];
-const REACT_ROUTER_VERSION = "6";
-try {
-  window.__reactRouterVersion = REACT_ROUTER_VERSION;
-} catch (e2) {
-}
-const ViewTransitionContext = /* @__PURE__ */ reactExports.createContext({
-  isTransitioning: false
-});
-const START_TRANSITION = "startTransition";
-const startTransitionImpl = React$1[START_TRANSITION];
-function BrowserRouter(_ref4) {
-  let {
-    basename,
-    children,
-    future,
-    window: window2
-  } = _ref4;
-  let historyRef = reactExports.useRef();
-  if (historyRef.current == null) {
-    historyRef.current = createBrowserHistory({
-      window: window2,
-      v5Compat: true
-    });
-  }
-  let history = historyRef.current;
-  let [state, setStateImpl] = reactExports.useState({
-    action: history.action,
-    location: history.location
-  });
-  let {
-    v7_startTransition
-  } = future || {};
-  let setState = reactExports.useCallback((newState) => {
-    v7_startTransition && startTransitionImpl ? startTransitionImpl(() => setStateImpl(newState)) : setStateImpl(newState);
-  }, [setStateImpl, v7_startTransition]);
-  reactExports.useLayoutEffect(() => history.listen(setState), [history, setState]);
-  reactExports.useEffect(() => logV6DeprecationWarnings(future), [future]);
-  return /* @__PURE__ */ reactExports.createElement(Router, {
-    basename,
-    children,
-    location: state.location,
-    navigationType: state.action,
-    navigator: history,
-    future
-  });
-}
-const isBrowser = typeof window !== "undefined" && typeof window.document !== "undefined" && typeof window.document.createElement !== "undefined";
-const ABSOLUTE_URL_REGEX = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
-const Link = /* @__PURE__ */ reactExports.forwardRef(function LinkWithRef(_ref7, ref) {
-  let {
-    onClick,
-    relative,
-    reloadDocument,
-    replace: replace2,
-    state,
-    target,
-    to,
-    preventScrollReset,
-    viewTransition
-  } = _ref7, rest = _objectWithoutPropertiesLoose(_ref7, _excluded);
-  let {
-    basename
-  } = reactExports.useContext(NavigationContext);
-  let absoluteHref;
-  let isExternal = false;
-  if (typeof to === "string" && ABSOLUTE_URL_REGEX.test(to)) {
-    absoluteHref = to;
-    if (isBrowser) {
-      try {
-        let currentUrl = new URL(window.location.href);
-        let targetUrl = to.startsWith("//") ? new URL(currentUrl.protocol + to) : new URL(to);
-        let path = stripBasename(targetUrl.pathname, basename);
-        if (targetUrl.origin === currentUrl.origin && path != null) {
-          to = path + targetUrl.search + targetUrl.hash;
-        } else {
-          isExternal = true;
-        }
-      } catch (e2) {
-      }
-    }
-  }
-  let href = useHref(to, {
-    relative
-  });
-  let internalOnClick = useLinkClickHandler(to, {
-    replace: replace2,
-    state,
-    target,
-    preventScrollReset,
-    relative,
-    viewTransition
-  });
-  function handleClick(event) {
-    if (onClick) onClick(event);
-    if (!event.defaultPrevented) {
-      internalOnClick(event);
-    }
-  }
-  return (
-    // eslint-disable-next-line jsx-a11y/anchor-has-content
-    /* @__PURE__ */ reactExports.createElement("a", _extends({}, rest, {
-      href: absoluteHref || href,
-      onClick: isExternal || reloadDocument ? onClick : handleClick,
-      ref,
-      target
-    }))
-  );
-});
-const NavLink = /* @__PURE__ */ reactExports.forwardRef(function NavLinkWithRef(_ref8, ref) {
-  let {
-    "aria-current": ariaCurrentProp = "page",
-    caseSensitive = false,
-    className: classNameProp = "",
-    end = false,
-    style: styleProp,
-    to,
-    viewTransition,
-    children
-  } = _ref8, rest = _objectWithoutPropertiesLoose(_ref8, _excluded2);
-  let path = useResolvedPath(to, {
-    relative: rest.relative
-  });
-  let location = useLocation();
-  let routerState = reactExports.useContext(DataRouterStateContext);
-  let {
-    navigator: navigator2,
-    basename
-  } = reactExports.useContext(NavigationContext);
-  let isTransitioning = routerState != null && // Conditional usage is OK here because the usage of a data router is static
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  useViewTransitionState(path) && viewTransition === true;
-  let toPathname = navigator2.encodeLocation ? navigator2.encodeLocation(path).pathname : path.pathname;
-  let locationPathname = location.pathname;
-  let nextLocationPathname = routerState && routerState.navigation && routerState.navigation.location ? routerState.navigation.location.pathname : null;
-  if (!caseSensitive) {
-    locationPathname = locationPathname.toLowerCase();
-    nextLocationPathname = nextLocationPathname ? nextLocationPathname.toLowerCase() : null;
-    toPathname = toPathname.toLowerCase();
-  }
-  if (nextLocationPathname && basename) {
-    nextLocationPathname = stripBasename(nextLocationPathname, basename) || nextLocationPathname;
-  }
-  const endSlashPosition = toPathname !== "/" && toPathname.endsWith("/") ? toPathname.length - 1 : toPathname.length;
-  let isActive = locationPathname === toPathname || !end && locationPathname.startsWith(toPathname) && locationPathname.charAt(endSlashPosition) === "/";
-  let isPending = nextLocationPathname != null && (nextLocationPathname === toPathname || !end && nextLocationPathname.startsWith(toPathname) && nextLocationPathname.charAt(toPathname.length) === "/");
-  let renderProps = {
-    isActive,
-    isPending,
-    isTransitioning
-  };
-  let ariaCurrent = isActive ? ariaCurrentProp : void 0;
-  let className;
-  if (typeof classNameProp === "function") {
-    className = classNameProp(renderProps);
-  } else {
-    className = [classNameProp, isActive ? "active" : null, isPending ? "pending" : null, isTransitioning ? "transitioning" : null].filter(Boolean).join(" ");
-  }
-  let style = typeof styleProp === "function" ? styleProp(renderProps) : styleProp;
-  return /* @__PURE__ */ reactExports.createElement(Link, _extends({}, rest, {
-    "aria-current": ariaCurrent,
-    className,
-    ref,
-    style,
-    to,
-    viewTransition
-  }), typeof children === "function" ? children(renderProps) : children);
-});
-var DataRouterHook;
-(function(DataRouterHook2) {
-  DataRouterHook2["UseScrollRestoration"] = "useScrollRestoration";
-  DataRouterHook2["UseSubmit"] = "useSubmit";
-  DataRouterHook2["UseSubmitFetcher"] = "useSubmitFetcher";
-  DataRouterHook2["UseFetcher"] = "useFetcher";
-  DataRouterHook2["useViewTransitionState"] = "useViewTransitionState";
-})(DataRouterHook || (DataRouterHook = {}));
-var DataRouterStateHook;
-(function(DataRouterStateHook2) {
-  DataRouterStateHook2["UseFetcher"] = "useFetcher";
-  DataRouterStateHook2["UseFetchers"] = "useFetchers";
-  DataRouterStateHook2["UseScrollRestoration"] = "useScrollRestoration";
-})(DataRouterStateHook || (DataRouterStateHook = {}));
-function useDataRouterContext(hookName) {
-  let ctx = reactExports.useContext(DataRouterContext);
-  !ctx ? invariant(false) : void 0;
-  return ctx;
-}
-function useLinkClickHandler(to, _temp) {
-  let {
-    target,
-    replace: replaceProp,
-    state,
-    preventScrollReset,
-    relative,
-    viewTransition
-  } = _temp === void 0 ? {} : _temp;
-  let navigate = useNavigate();
-  let location = useLocation();
-  let path = useResolvedPath(to, {
-    relative
-  });
-  return reactExports.useCallback((event) => {
-    if (shouldProcessLinkClick(event, target)) {
-      event.preventDefault();
-      let replace2 = replaceProp !== void 0 ? replaceProp : createPath(location) === createPath(path);
-      navigate(to, {
-        replace: replace2,
-        state,
-        preventScrollReset,
-        relative,
-        viewTransition
-      });
-    }
-  }, [location, navigate, path, replaceProp, state, target, to, preventScrollReset, relative, viewTransition]);
-}
-function useSearchParams(defaultInit) {
-  let defaultSearchParamsRef = reactExports.useRef(createSearchParams(defaultInit));
-  let hasSetSearchParamsRef = reactExports.useRef(false);
-  let location = useLocation();
-  let searchParams = reactExports.useMemo(() => (
-    // Only merge in the defaults if we haven't yet called setSearchParams.
-    // Once we call that we want those to take precedence, otherwise you can't
-    // remove a param with setSearchParams({}) if it has an initial value
-    getSearchParamsForLocation(location.search, hasSetSearchParamsRef.current ? null : defaultSearchParamsRef.current)
-  ), [location.search]);
-  let navigate = useNavigate();
-  let setSearchParams = reactExports.useCallback((nextInit, navigateOptions) => {
-    const newSearchParams = createSearchParams(typeof nextInit === "function" ? nextInit(searchParams) : nextInit);
-    hasSetSearchParamsRef.current = true;
-    navigate("?" + newSearchParams, navigateOptions);
-  }, [navigate, searchParams]);
-  return [searchParams, setSearchParams];
-}
-function useViewTransitionState(to, opts) {
-  if (opts === void 0) {
-    opts = {};
-  }
-  let vtContext = reactExports.useContext(ViewTransitionContext);
-  !(vtContext != null) ? invariant(false) : void 0;
-  let {
-    basename
-  } = useDataRouterContext(DataRouterHook.useViewTransitionState);
-  let path = useResolvedPath(to, {
-    relative: opts.relative
-  });
-  if (!vtContext.isTransitioning) {
-    return false;
-  }
-  let currentPath = stripBasename(vtContext.currentLocation.pathname, basename) || vtContext.currentLocation.pathname;
-  let nextPath = stripBasename(vtContext.nextLocation.pathname, basename) || vtContext.nextLocation.pathname;
-  return matchPath(path.pathname, nextPath) != null || matchPath(path.pathname, currentPath) != null;
-}
 const QueryClientContext = reactExports.createContext(void 0);
 const useQueryClient = (queryClient2) => {
   const client2 = reactExports.useContext(QueryClientContext);
@@ -14866,6 +10605,4527 @@ function useMutation(options, queryClient2) {
     mutateAsync: result.mutate
   };
 }
+const useAuth = () => {
+  const [token, setToken2] = reactExports.useState(() => localStorage.getItem("token"));
+  const [user, setUser] = reactExports.useState(() => {
+    const userStr = localStorage.getItem("user");
+    return userStr ? JSON.parse(userStr) : null;
+  });
+  reactExports.useEffect(() => {
+    const handleStorage = () => {
+      setToken2(localStorage.getItem("token"));
+      const userStr = localStorage.getItem("user");
+      setUser(userStr ? JSON.parse(userStr) : null);
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+  const logout = () => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("nstp_token");
+    localStorage.removeItem("user");
+    localStorage.removeItem("nstp_user");
+    setToken2(null);
+    setUser(null);
+    window.location.href = "/login";
+  };
+  const isAuthenticated = !!token;
+  const isSuperAdmin = user?.role === "super_admin";
+  const isAdmin = user?.role === "admin" || user?.role === "super_admin";
+  const isFaculty = user?.role === "faculty";
+  const isStudent = user?.role === "student";
+  return {
+    token,
+    user,
+    logout,
+    isAuthenticated,
+    isSuperAdmin,
+    isAdmin,
+    isFaculty,
+    isStudent
+  };
+};
+const getToken$1 = () => localStorage.getItem("token") || localStorage.getItem("nstp_token");
+const setToken = (token) => {
+  localStorage.setItem("token", token);
+  localStorage.setItem("nstp_token", token);
+};
+const removeToken = () => {
+  localStorage.removeItem("token");
+  localStorage.removeItem("nstp_token");
+  localStorage.removeItem("user");
+  localStorage.removeItem("nstp_user");
+};
+function getCurrentUserId() {
+  try {
+    const raw = localStorage.getItem("user") || localStorage.getItem("nstp_user");
+    const user = raw ? JSON.parse(raw) : null;
+    return user?.id == null ? null : String(user.id);
+  } catch {
+    return null;
+  }
+}
+const instanceOfAny = (object, constructors) => constructors.some((c2) => object instanceof c2);
+let idbProxyableTypes;
+let cursorAdvanceMethods;
+function getIdbProxyableTypes() {
+  return idbProxyableTypes || (idbProxyableTypes = [
+    IDBIndex,
+    IDBObjectStore,
+    IDBCursor,
+    IDBDatabase,
+    IDBTransaction
+  ]);
+}
+function getCursorAdvanceMethods() {
+  return cursorAdvanceMethods || (cursorAdvanceMethods = ["advance", "continue", "continuePrimaryKey"].map((method) => IDBCursor.prototype[method]));
+}
+const transactionDoneMap = /* @__PURE__ */ new WeakMap();
+const transformCache = /* @__PURE__ */ new WeakMap();
+const reverseTransformCache = /* @__PURE__ */ new WeakMap();
+function promisifyRequest(request2) {
+  const promise = new Promise((resolve, reject) => {
+    const unlisten = () => {
+      request2.removeEventListener("success", success);
+      request2.removeEventListener("error", error);
+    };
+    const success = () => {
+      resolve(wrap(request2.result));
+      unlisten();
+    };
+    const error = () => {
+      reject(request2.error);
+      unlisten();
+    };
+    request2.addEventListener("success", success);
+    request2.addEventListener("error", error);
+  });
+  reverseTransformCache.set(promise, request2);
+  return promise;
+}
+function cacheDonePromiseForTransaction(tx) {
+  if (transactionDoneMap.has(tx))
+    return;
+  const done = new Promise((resolve, reject) => {
+    const unlisten = () => {
+      tx.removeEventListener("complete", complete);
+      tx.removeEventListener("error", error);
+      tx.removeEventListener("abort", error);
+    };
+    const complete = () => {
+      resolve();
+      unlisten();
+    };
+    const error = () => {
+      reject(tx.error || new DOMException("AbortError", "AbortError"));
+      unlisten();
+    };
+    tx.addEventListener("complete", complete);
+    tx.addEventListener("error", error);
+    tx.addEventListener("abort", error);
+  });
+  transactionDoneMap.set(tx, done);
+}
+let idbProxyTraps = {
+  get(target, prop, receiver) {
+    if (target instanceof IDBTransaction) {
+      if (prop === "done")
+        return transactionDoneMap.get(target);
+      if (prop === "store") {
+        return receiver.objectStoreNames[1] ? void 0 : receiver.objectStore(receiver.objectStoreNames[0]);
+      }
+    }
+    return wrap(target[prop]);
+  },
+  set(target, prop, value) {
+    target[prop] = value;
+    return true;
+  },
+  has(target, prop) {
+    if (target instanceof IDBTransaction && (prop === "done" || prop === "store")) {
+      return true;
+    }
+    return prop in target;
+  }
+};
+function replaceTraps(callback) {
+  idbProxyTraps = callback(idbProxyTraps);
+}
+function wrapFunction(func) {
+  if (getCursorAdvanceMethods().includes(func)) {
+    return function(...args) {
+      func.apply(unwrap(this), args);
+      return wrap(this.request);
+    };
+  }
+  return function(...args) {
+    return wrap(func.apply(unwrap(this), args));
+  };
+}
+function transformCachableValue(value) {
+  if (typeof value === "function")
+    return wrapFunction(value);
+  if (value instanceof IDBTransaction)
+    cacheDonePromiseForTransaction(value);
+  if (instanceOfAny(value, getIdbProxyableTypes()))
+    return new Proxy(value, idbProxyTraps);
+  return value;
+}
+function wrap(value) {
+  if (value instanceof IDBRequest)
+    return promisifyRequest(value);
+  if (transformCache.has(value))
+    return transformCache.get(value);
+  const newValue = transformCachableValue(value);
+  if (!Object.is(newValue, value)) {
+    transformCache.set(value, newValue);
+    reverseTransformCache.set(newValue, value);
+  }
+  return newValue;
+}
+const unwrap = (value) => reverseTransformCache.get(value);
+function openDB(name, version2, { blocked, upgrade, blocking, terminated } = {}) {
+  const request2 = indexedDB.open(name, version2);
+  const openPromise = wrap(request2);
+  if (upgrade) {
+    request2.addEventListener("upgradeneeded", (event) => {
+      upgrade(wrap(request2.result), event.oldVersion, event.newVersion, wrap(request2.transaction), event);
+    });
+  }
+  if (blocked) {
+    request2.addEventListener("blocked", (event) => blocked(
+      // Casting due to https://github.com/microsoft/TypeScript-DOM-lib-generator/pull/1405
+      event.oldVersion,
+      event.newVersion,
+      event
+    ));
+  }
+  openPromise.then((db) => {
+    if (terminated)
+      db.addEventListener("close", () => terminated());
+    if (blocking) {
+      db.addEventListener("versionchange", (event) => blocking(event.oldVersion, event.newVersion, event));
+    }
+  }).catch(() => {
+  });
+  return openPromise;
+}
+const readMethods = ["get", "getKey", "getAll", "getAllKeys", "count"];
+const writeMethods = ["put", "add", "delete", "clear"];
+const cachedMethods = {};
+function getMethod(target, prop) {
+  if (!(target instanceof IDBDatabase && !(prop in target) && typeof prop === "string")) {
+    return;
+  }
+  if (cachedMethods[prop])
+    return cachedMethods[prop];
+  const targetFuncName = prop.replace(/FromIndex$/, "");
+  const useIndex = prop !== targetFuncName;
+  const isWrite = writeMethods.includes(targetFuncName);
+  if (
+    // Bail if the target doesn't exist on the target. Eg, getAll isn't in Edge.
+    !(targetFuncName in (useIndex ? IDBIndex : IDBObjectStore).prototype) || !(isWrite || readMethods.includes(targetFuncName))
+  ) {
+    return;
+  }
+  const method = async function(storeName, ...args) {
+    const tx = this.transaction(storeName, isWrite ? "readwrite" : "readonly");
+    let target2 = tx.store;
+    if (useIndex)
+      target2 = target2.index(args.shift());
+    return (await Promise.all([
+      target2[targetFuncName](...args),
+      isWrite && tx.done
+    ]))[0];
+  };
+  return cachedMethods[prop] = method;
+}
+replaceTraps((oldTraps) => ({
+  ...oldTraps,
+  get: (target, prop, receiver) => getMethod(target, prop) || oldTraps.get(target, prop, receiver),
+  has: (target, prop) => !!getMethod(target, prop) || oldTraps.has(target, prop)
+}));
+const advanceMethodProps = ["advance", "continue", "continuePrimaryKey"];
+const methodMap = {};
+const advanceResults = /* @__PURE__ */ new WeakMap();
+const ittrProxiedCursorToOriginalProxy = /* @__PURE__ */ new WeakMap();
+const cursorIteratorTraps = {
+  get(target, prop) {
+    if (!advanceMethodProps.includes(prop))
+      return target[prop];
+    let cachedFunc = methodMap[prop];
+    if (!cachedFunc) {
+      cachedFunc = methodMap[prop] = function(...args) {
+        advanceResults.set(this, ittrProxiedCursorToOriginalProxy.get(this)[prop](...args));
+      };
+    }
+    return cachedFunc;
+  }
+};
+async function* iterate(...args) {
+  let cursor = this;
+  if (!(cursor instanceof IDBCursor)) {
+    cursor = await cursor.openCursor(...args);
+  }
+  if (!cursor)
+    return;
+  cursor = cursor;
+  const proxiedCursor = new Proxy(cursor, cursorIteratorTraps);
+  ittrProxiedCursorToOriginalProxy.set(proxiedCursor, cursor);
+  reverseTransformCache.set(proxiedCursor, unwrap(cursor));
+  while (cursor) {
+    yield proxiedCursor;
+    cursor = await (advanceResults.get(proxiedCursor) || cursor.continue());
+    advanceResults.delete(proxiedCursor);
+  }
+}
+function isIteratorProp(target, prop) {
+  return prop === Symbol.asyncIterator && instanceOfAny(target, [IDBIndex, IDBObjectStore, IDBCursor]) || prop === "iterate" && instanceOfAny(target, [IDBIndex, IDBObjectStore]);
+}
+replaceTraps((oldTraps) => ({
+  ...oldTraps,
+  get(target, prop, receiver) {
+    if (isIteratorProp(target, prop))
+      return iterate;
+    return oldTraps.get(target, prop, receiver);
+  },
+  has(target, prop) {
+    return isIteratorProp(target, prop) || oldTraps.has(target, prop);
+  }
+}));
+const DB_NAME = "nstp-offline";
+const DB_VERSION = 1;
+let dbPromise = null;
+function getDB() {
+  if (!dbPromise) {
+    dbPromise = openDB(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains("outbox")) {
+          const store = db.createObjectStore("outbox", {
+            keyPath: "id",
+            autoIncrement: true
+          });
+          store.createIndex("createdAt", "createdAt");
+          store.createIndex("tag", "tag");
+        }
+        if (!db.objectStoreNames.contains("cache")) {
+          const cache = db.createObjectStore("cache", { keyPath: "url" });
+          cache.createIndex("cachedAt", "cachedAt");
+        }
+        if (!db.objectStoreNames.contains("meta")) {
+          db.createObjectStore("meta");
+        }
+      }
+    });
+  }
+  return dbPromise;
+}
+async function addToOutbox(item) {
+  const db = await getDB();
+  const id = await db.add("outbox", item);
+  return id;
+}
+async function getOutbox() {
+  const db = await getDB();
+  return db.getAll("outbox");
+}
+async function deleteFromOutbox(id) {
+  const db = await getDB();
+  await db.delete("outbox", id);
+}
+async function updateOutboxItem(id, updates) {
+  const db = await getDB();
+  const existing = await db.get("outbox", id);
+  if (!existing) return;
+  await db.put("outbox", { ...existing, ...updates, id });
+}
+async function setMeta(key, value) {
+  const db = await getDB();
+  await db.put("meta", value, key);
+}
+const OUTBOX_CHANGED_EVENT = "nstp:outbox-changed";
+function emitChange() {
+  window.dispatchEvent(new CustomEvent(OUTBOX_CHANGED_EVENT));
+}
+async function queueMutation(mutation) {
+  if (!mutation.ownerId) throw new Error("Sign in before saving offline changes.");
+  const id = await addToOutbox({
+    ...mutation,
+    createdAt: Date.now(),
+    attempts: 0
+  });
+  emitChange();
+  return id;
+}
+async function listQueue() {
+  const owner = getCurrentUserId();
+  return owner ? (await getOutbox()).filter((item) => item.ownerId === owner) : [];
+}
+async function queueCount() {
+  return (await listQueue()).length;
+}
+async function removeFromQueue(id) {
+  await deleteFromOutbox(id);
+  emitChange();
+}
+async function markAttempt(id, error) {
+  const items = await getOutbox();
+  const item = items.find((i2) => i2.id === id);
+  if (!item) return;
+  await updateOutboxItem(id, {
+    attempts: (item.attempts || 0) + 1,
+    lastError: error
+  });
+  emitChange();
+}
+async function clearQueue() {
+  for (const item of await listQueue()) {
+    if (item.id != null) await deleteFromOutbox(item.id);
+  }
+  emitChange();
+}
+function serializeFormData(fd) {
+  const entries = [];
+  const files = [];
+  fd.forEach((value, key) => {
+    if (value instanceof File) {
+      files.push({
+        key,
+        name: value.name,
+        type: value.type,
+        data: value
+      });
+    } else {
+      entries.push([key, String(value)]);
+    }
+  });
+  return { entries, files };
+}
+function deserializeFormData(data) {
+  const fd = new FormData();
+  for (const [k2, v2] of data.entries) {
+    fd.append(k2, v2);
+  }
+  if (data.files) {
+    for (const f2 of data.files) {
+      fd.append(f2.key, f2.data, f2.name);
+    }
+  }
+  return fd;
+}
+const API_URL = "https://orangered-oryx-492151.hostingersite.com/api";
+const headers = () => ({
+  Accept: "application/json",
+  "Content-Type": "application/json",
+  Authorization: `Bearer ${getToken$1()}`
+});
+const handleResponse = async (response) => {
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      removeToken();
+      window.location.href = "/login";
+    }
+    if (error.code === "PASSWORD_CHANGE_REQUIRED") window.location.assign("/change-temporary-password");
+    throw new Error(Object.values(error.errors ?? {}).flat().join(" ") || error.message || `HTTP ${response.status}`);
+  }
+  return response.json();
+};
+async function mutateWithQueue(url, method, options = {}) {
+  const token = getToken$1();
+  const ownerId = getCurrentUserId();
+  const online = typeof navigator === "undefined" ? true : navigator.onLine;
+  const doFetch = async () => {
+    const h2 = {
+      Accept: "application/json",
+      ...options.headers || {}
+    };
+    if (token) h2["Authorization"] = `Bearer ${token}`;
+    let body;
+    if (options.formData) {
+      body = options.formData;
+    } else if (options.body !== void 0) {
+      h2["Content-Type"] = "application/json";
+      body = JSON.stringify(options.body);
+    }
+    return fetch(url, { method, headers: h2, body });
+  };
+  if (online) {
+    try {
+      const res = await doFetch();
+      if (res.status === 401) {
+        removeToken();
+        window.location.href = "/login";
+        throw new Error("Unauthorized");
+      }
+      if (res.ok) return res.json().catch(() => ({}));
+      const error = await res.json().catch(() => ({}));
+      throw new Error(Object.values(error.errors ?? {}).flat().join(" ") || error.message || `HTTP ${res.status}`);
+    } catch (err) {
+      const isNetworkError = err instanceof TypeError || /network|fetch/i.test(err?.message || "");
+      if (!isNetworkError) throw err;
+    }
+  }
+  const id = await queueMutation({
+    ownerId: ownerId ?? void 0,
+    url,
+    method,
+    body: options.body,
+    formData: options.formData ? serializeFormData(options.formData) : void 0,
+    tag: options.tag || "generic",
+    label: options.label
+  });
+  return {
+    success: true,
+    queued: true,
+    offline: !online,
+    queue_id: id,
+    message: online ? "Network error — change queued for retry." : "You're offline — change queued and will sync automatically."
+  };
+}
+const profileApi = {
+  getProfile: async () => {
+    const response = await fetch(`${API_URL}/profile`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  updateProfile: async (data) => {
+    const response = await fetch(`${API_URL}/profile`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(data)
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  uploadPhoto: async (formData) => {
+    const token = getToken$1();
+    const response = await fetch(`${API_URL}/profile/photo`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`
+        // DO NOT set Content-Type — the browser sets the boundary
+      },
+      body: formData
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  deletePhoto: async () => {
+    const response = await fetch(`${API_URL}/profile/photo`, {
+      method: "DELETE",
+      headers: headers()
+    });
+    return handleResponse(response);
+  },
+  changePassword: async (currentPassword, newPassword, newPasswordConfirmation) => {
+    const response = await fetch(`${API_URL}/profile/change-password`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+        new_password_confirmation: newPasswordConfirmation
+      })
+    });
+    return handleResponse(response);
+  }
+};
+const authApi = {
+  sendOtp: async (email) => {
+    const response = await fetch(`${API_URL}/password/send-otp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email })
+    });
+    return handleResponse(response);
+  },
+  verifyOtp: async (email, otp) => {
+    const response = await fetch(`${API_URL}/password/verify-otp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, otp })
+    });
+    return handleResponse(response);
+  },
+  resetPassword: async (email, resetToken, newPassword, newPasswordConfirmation) => {
+    const response = await fetch(`${API_URL}/password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        reset_token: resetToken,
+        new_password: newPassword,
+        new_password_confirmation: newPasswordConfirmation
+      })
+    });
+    return handleResponse(response);
+  },
+  resendOtp: async (email) => {
+    const response = await fetch(`${API_URL}/password/resend-otp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email })
+    });
+    return handleResponse(response);
+  },
+  changePassword: async (currentPassword, newPassword, newPasswordConfirmation) => {
+    const response = await fetch(`${API_URL}/change-password`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+        new_password_confirmation: newPasswordConfirmation
+      })
+    });
+    return handleResponse(response);
+  },
+  login: async (login, password) => {
+    const response = await fetch(`${API_URL}/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ login, password })
+    });
+    const data = await handleResponse(response);
+    if (data.access_token) {
+      setToken(data.access_token);
+      localStorage.setItem("user", JSON.stringify(data.user));
+    }
+    return data;
+  },
+  adminLogin: async (email, password) => {
+    const response = await fetch(`${API_URL}/admin/login`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await response.json();
+    if (!response.ok) throw Object.assign(new Error(data.message || "Login failed"), { status: response.status, data });
+    if (data.access_token || data.token) {
+      const token = data.access_token || data.token;
+      setToken(token);
+      localStorage.setItem("user", JSON.stringify(data.user));
+    }
+    return data;
+  },
+  logout: () => {
+    removeToken();
+    window.location.href = "/login";
+  },
+  getCurrentUser: () => {
+    const user = localStorage.getItem("user");
+    return user ? JSON.parse(user) : null;
+  }
+};
+const superAdminApi = {
+  // ---------------- FACE RESET (online only, not queued) ----------------
+  searchStudentsForFaceReset: async (search) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/students/search?search=${encodeURIComponent(search)}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? [];
+  },
+  resetStudentFace: async (studentId) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/students/${studentId}/face-embeddings`,
+      { method: "DELETE", headers: headers() }
+    );
+    return handleResponse(response);
+  },
+  // ---------------- BACKUPS ----------------
+  getBackups: async () => {
+    const response = await fetch(`${API_URL}/superadmin/backups`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getBackupStats: async () => {
+    const response = await fetch(`${API_URL}/superadmin/backups/stats`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createBackup: async (notes) => {
+    return mutateWithQueue(`${API_URL}/superadmin/backups`, "POST", {
+      body: { notes },
+      label: "Create backup",
+      tag: "backup-create"
+    });
+  },
+  downloadBackup: async (id) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/backups/${id}/download`,
+      { headers: { Authorization: `Bearer ${getToken$1()}` } }
+    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Download failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  restoreBackup: async (id) => {
+    return mutateWithQueue(
+      `${API_URL}/superadmin/backups/${id}/restore`,
+      "POST",
+      {
+        label: `Restore backup ${id}`,
+        tag: "backup-restore"
+      }
+    );
+  },
+  deleteBackup: async (id) => {
+    return mutateWithQueue(
+      `${API_URL}/superadmin/backups/${id}`,
+      "DELETE",
+      {
+        label: `Delete backup ${id}`,
+        tag: "backup-delete"
+      }
+    );
+  },
+  // ---------------- BACKUP SCHEDULES ----------------
+  getBackupSchedules: async () => {
+    const response = await fetch(`${API_URL}/superadmin/backups/schedules`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createBackupSchedule: async (data) => {
+    const response = await fetch(`${API_URL}/superadmin/backups/schedules`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(data)
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  updateBackupSchedule: async (id, data) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/backups/schedules/${id}`,
+      {
+        method: "PUT",
+        headers: headers(),
+        body: JSON.stringify(data)
+      }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  toggleBackupSchedule: async (id) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/backups/schedules/${id}/toggle`,
+      {
+        method: "PATCH",
+        headers: headers()
+      }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  runBackupScheduleNow: async (id) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/backups/schedules/${id}/run-now`,
+      {
+        method: "POST",
+        headers: headers()
+      }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  deleteBackupSchedule: async (id) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/backups/schedules/${id}`,
+      {
+        method: "DELETE",
+        headers: headers()
+      }
+    );
+    return handleResponse(response);
+  },
+  purgeOldBackupsNow: async () => {
+    const response = await fetch(
+      `${API_URL}/superadmin/backups/purge-now`,
+      {
+        method: "POST",
+        headers: headers()
+      }
+    );
+    return handleResponse(response);
+  },
+  // ---------------- USERS ----------------
+  getUsers: async () => {
+    const response = await fetch(`${API_URL}/superadmin/users`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getUser: async (id) => {
+    const response = await fetch(`${API_URL}/superadmin/users/${id}`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createUser: async (data) => {
+    return mutateWithQueue(`${API_URL}/superadmin/users`, "POST", {
+      formData: data,
+      label: "Create user",
+      tag: "user-create"
+    });
+  },
+  updateUser: async (id, data) => {
+    data.set("_method", "PUT");
+    return mutateWithQueue(`${API_URL}/superadmin/users/${id}`, "POST", {
+      formData: data,
+      label: `Update user ${id}`,
+      tag: "user-update"
+    });
+  },
+  deleteUser: async (id) => {
+    return mutateWithQueue(`${API_URL}/superadmin/users/${id}`, "DELETE", {
+      label: `Delete user ${id}`,
+      tag: "user-delete"
+    });
+  },
+  toggleUserActive: async (id, is_active) => {
+    return mutateWithQueue(
+      `${API_URL}/superadmin/users/${id}/toggle`,
+      "PATCH",
+      {
+        body: { is_active },
+        label: `Toggle user ${id}`,
+        tag: "user-toggle"
+      }
+    );
+  },
+  getStats: async () => {
+    const response = await fetch(`${API_URL}/superadmin/stats`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  // ---------------- FACULTY CSV ----------------
+  downloadFacultyTemplate: async () => {
+    const response = await fetch(`${API_URL}/superadmin/faculty/template`, {
+      headers: { Authorization: `Bearer ${getToken$1()}` }
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Template failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  exportFacultyCsv: async () => {
+    const response = await fetch(`${API_URL}/superadmin/faculty/export`, {
+      headers: { Authorization: `Bearer ${getToken$1()}` }
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Export failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  startFacultyImport: async (formData) => {
+    const response = await fetch(`${API_URL}/superadmin/faculty/import/start`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${getToken$1()}` },
+      body: formData
+    });
+    return handleResponse(response);
+  },
+  processFacultyImportChunk: async (id, chunkSize = 25) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/faculty/import/${id}/process-chunk`,
+      {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ chunk_size: chunkSize })
+      }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getFacultyImportStatus: async (id) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/faculty/import/${id}/status`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  cancelFacultyImport: async (id) => {
+    const response = await fetch(
+      `${API_URL}/superadmin/faculty/import/${id}/cancel`,
+      { method: "POST", headers: headers() }
+    );
+    return handleResponse(response);
+  },
+  getFacultyImportHistory: async () => {
+    const response = await fetch(
+      `${API_URL}/superadmin/faculty/import/history`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  // ---------------- FACULTY CSV (legacy single-shot import) ----------------
+  importFacultyCsv: async (formData) => {
+    const response = await fetch(`${API_URL}/superadmin/faculty/import`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${getToken$1()}` },
+      body: formData
+    });
+    return handleResponse(response);
+  }
+};
+const adminApi = {
+  // ---------------- STUDENT IMPORT (legacy single-shot) ----------------
+  importStudents: async (formData) => {
+    const response = await fetch(`${API_URL}/admin/students/import`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${getToken$1()}` },
+      body: formData
+    });
+    return handleResponse(response);
+  },
+  // ---------------- DASHBOARD ----------------
+  getStats: async () => {
+    const response = await fetch(`${API_URL}/dashboard/stats`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  // ---------------- OPTIONS ----------------
+  getCourses: async () => {
+    const response = await fetch(`${API_URL}/options/courses`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? [];
+  },
+  getSections: async () => {
+    const response = await fetch(`${API_URL}/options/sections`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? [];
+  },
+  getYearLevels: async () => {
+    const response = await fetch(`${API_URL}/options/year-levels`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? [];
+  },
+  getComponents: async () => {
+    const response = await fetch(`${API_URL}/options/components`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? [];
+  },
+  // ---------------- STUDENTS ----------------
+  getStudents: async (params) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== void 0 && value !== null && value !== "") {
+          query.append(key, String(value));
+        }
+      });
+    }
+    query.set("_fresh", `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    const response = await fetch(
+      `${API_URL}/admin/students?${query.toString()}`,
+      { headers: headers(), cache: "no-store" }
+    );
+    const result = await handleResponse(response);
+    return {
+      data: result.data || [],
+      meta: result.meta || {
+        current_page: 1,
+        last_page: 1,
+        per_page: 15,
+        total: 0,
+        from: 0,
+        to: 0
+      }
+    };
+  },
+  getStudent: async (id) => {
+    const response = await fetch(`${API_URL}/admin/students/${id}`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createStudent: async (data) => {
+    const result = await mutateWithQueue(`${API_URL}/admin/students`, "POST", {
+      body: data,
+      label: `Create student ${data.student_id || ""}`,
+      tag: "student-create"
+    });
+    return result.data ?? result;
+  },
+  updateStudent: async (id, data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/students/${id}`,
+      "PUT",
+      {
+        body: data,
+        label: `Update student ${id}`,
+        tag: "student-update"
+      }
+    );
+    return result.data ?? result;
+  },
+  deleteStudent: async (id) => {
+    return mutateWithQueue(`${API_URL}/admin/students/${id}`, "DELETE", {
+      label: `Delete student ${id}`,
+      tag: "student-delete"
+    });
+  },
+  bulkDeleteStudents: async (ids) => {
+    return mutateWithQueue(`${API_URL}/admin/students/bulk`, "DELETE", {
+      body: { ids },
+      label: `Bulk delete ${ids.length} students`,
+      tag: "student-bulk-delete"
+    });
+  },
+  exportStudents: async (params) => {
+    const query = new URLSearchParams();
+    if (params?.component) query.append("component", params.component);
+    for (const key of ["course", "section", "status", "search"]) if (params?.[key]) query.append(key, params[key]);
+    const response = await fetch(
+      `${API_URL}/admin/students/export?${query.toString()}`,
+      { headers: { Authorization: `Bearer ${getToken$1()}` } }
+    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Export failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  downloadStudentTemplate: async () => {
+    const response = await fetch(`${API_URL}/admin/students/template`, {
+      headers: { Authorization: `Bearer ${getToken$1()}` }
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Template failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  // ---------------- STUDENT IMPORT (chunked sync) ----------------
+  startStudentImport: async (formData) => {
+    const response = await fetch(`${API_URL}/admin/students/import/start`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${getToken$1()}` },
+      body: formData
+    });
+    return handleResponse(response);
+  },
+  processStudentImportChunk: async (id, chunkSize = 50) => {
+    const response = await fetch(
+      `${API_URL}/admin/students/import/${id}/process-chunk`,
+      {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ chunk_size: chunkSize })
+      }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getStudentImportStatus: async (id) => {
+    const response = await fetch(
+      `${API_URL}/admin/students/import/${id}/status`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  cancelStudentImport: async (id) => {
+    const response = await fetch(
+      `${API_URL}/admin/students/import/${id}/cancel`,
+      { method: "POST", headers: headers() }
+    );
+    return handleResponse(response);
+  },
+  getStudentImportHistory: async () => {
+    const response = await fetch(
+      `${API_URL}/admin/students/import/history`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getStudentStats: async () => {
+    const response = await fetch(`${API_URL}/admin/students/stats`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  // ---------------- COMPONENT CHANGE REQUESTS ----------------
+  getChangeRequests: async (status) => {
+    const query = status ? `?status=${status}` : "";
+    const response = await fetch(
+      `${API_URL}/admin/component-requests${query}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  handleChangeRequest: async (id, status, admin_remarks) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/component-requests/${id}`,
+      "PUT",
+      {
+        body: { status, admin_remarks },
+        label: `Handle component request ${id}`,
+        tag: "component-request"
+      }
+    );
+    return result.data ?? result;
+  },
+  // ---------------- ACTIVITIES ----------------
+  getActivities: async () => {
+    const response = await fetch(`${API_URL}/activities`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createActivity: async (data) => {
+    const result = await mutateWithQueue(`${API_URL}/activities`, "POST", {
+      body: data,
+      label: `Create activity: ${data.title || ""}`,
+      tag: "activity-create"
+    });
+    return result.data ?? result;
+  },
+  updateActivity: async (id, data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/activities/${id}`,
+      "PUT",
+      {
+        body: data,
+        label: `Update activity ${id}`,
+        tag: "activity-update"
+      }
+    );
+    return result.data ?? result;
+  },
+  deleteActivity: async (id) => {
+    return mutateWithQueue(`${API_URL}/activities/${id}`, "DELETE", {
+      label: `Delete activity ${id}`,
+      tag: "activity-delete"
+    });
+  },
+  getActivityParticipants: async (id) => {
+    const response = await fetch(`${API_URL}/activities/${id}/participants`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  updateParticipantStatus: async (activityId, participantId, status) => {
+    return mutateWithQueue(
+      `${API_URL}/activities/${activityId}/participants/${participantId}`,
+      "PUT",
+      {
+        body: { attendance_status: status },
+        label: `Update participant ${participantId}`,
+        tag: "activity-participant-update"
+      }
+    );
+  },
+  removeParticipant: async (activityId, participantId) => {
+    return mutateWithQueue(
+      `${API_URL}/activities/${activityId}/participants/${participantId}`,
+      "DELETE",
+      {
+        label: `Remove participant ${participantId}`,
+        tag: "activity-participant-delete"
+      }
+    );
+  },
+  // ---------------- ACTIVITY MAP ----------------
+  getActivitiesWithLocations: async (params) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value && value !== "all") query.append(key, value);
+      });
+    }
+    const response = await fetch(
+      `${API_URL}/activities/map?${query.toString()}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result;
+  },
+  getActivityLocation: async (id) => {
+    const response = await fetch(`${API_URL}/activities/${id}/map?live=${Date.now()}`, {
+      cache: "no-store",
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data;
+  },
+  updateActivityLocation: async (id, data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/activities/${id}/location`,
+      "PUT",
+      {
+        body: data,
+        label: `Update activity ${id} location`,
+        tag: "activity-location"
+      }
+    );
+    return result.data;
+  },
+  // ---------------- CLASSES ----------------
+  getClasses: async (params) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== void 0 && value !== null && value !== "" && value !== "all") {
+          query.append(key, String(value));
+        }
+      });
+    }
+    const response = await fetch(
+      `${API_URL}/admin/classes?${query.toString()}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getClassSchoolYears: async () => {
+    const response = await fetch(`${API_URL}/admin/classes/school-years`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? [];
+  },
+  exportClasses: async (params) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([k2, v2]) => {
+        if (v2 && v2 !== "all") query.append(k2, v2);
+      });
+    }
+    const response = await fetch(
+      `${API_URL}/admin/classes/export?${query.toString()}`,
+      { headers: { Authorization: `Bearer ${getToken$1()}` } }
+    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Export failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  createClass: async (data) => {
+    const result = await mutateWithQueue(`${API_URL}/admin/classes`, "POST", {
+      body: data,
+      label: `Create class: ${data.name || ""}`,
+      tag: "class-create"
+    });
+    return result.data ?? result;
+  },
+  getClass: async (id) => {
+    const response = await fetch(`${API_URL}/admin/classes/${id}`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  updateClass: async (id, data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/classes/${id}`,
+      "PUT",
+      {
+        body: data,
+        label: `Update class ${id}`,
+        tag: "class-update"
+      }
+    );
+    return result.data ?? result;
+  },
+  toggleArchiveClass: async (id) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/classes/${id}/toggle-archive`,
+      "PATCH",
+      {
+        label: `Toggle archive class ${id}`,
+        tag: "class-toggle"
+      }
+    );
+    return result.data ?? result;
+  },
+  getClassStudents: async (id) => {
+    const response = await fetch(`${API_URL}/admin/classes/${id}/students`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  addStudentsToClass: async (id, studentIds) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/classes/${id}/students`,
+      "POST",
+      {
+        body: { student_ids: studentIds },
+        label: `Add students to class ${id}`,
+        tag: "class-add-students"
+      }
+    );
+    return result.data ?? result;
+  },
+  removeStudentFromClass: async (classId, studentId) => {
+    return mutateWithQueue(
+      `${API_URL}/admin/classes/${classId}/students/${studentId}`,
+      "DELETE",
+      {
+        label: `Remove student from class ${classId}`,
+        tag: "class-remove-student"
+      }
+    );
+  },
+  // ---------------- DOCUMENTS ----------------
+  getDocuments: async (params) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== void 0 && value !== null && value !== "") {
+          query.append(key, String(value));
+        }
+      });
+    }
+    const response = await fetch(
+      `${API_URL}/admin/documents?${query.toString()}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return {
+      data: result.data || [],
+      meta: result.meta || {
+        current_page: 1,
+        last_page: 1,
+        per_page: 15,
+        total: 0,
+        from: 0,
+        to: 0
+      }
+    };
+  },
+  verifyDocument: async (id, status, rejection_reason) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/documents/${id}/verify`,
+      "PUT",
+      {
+        body: { status, rejection_reason },
+        label: `Verify document ${id}`,
+        tag: "document-verify"
+      }
+    );
+    return result.data ?? result;
+  },
+  // ---------------- OFFICE DOCUMENTS ----------------
+  getOfficeDocuments: async (params) => {
+    const query = new URLSearchParams();
+    if (params?.category) query.append("category", params.category);
+    const response = await fetch(
+      `${API_URL}/office-documents?${query.toString()}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return { data: result.data || [] };
+  },
+  uploadOfficeDocument: async (formData) => {
+    return mutateWithQueue(`${API_URL}/office-documents`, "POST", {
+      formData,
+      label: "Upload office document",
+      tag: "office-doc-upload"
+    });
+  },
+  deleteOfficeDocument: async (id) => {
+    return mutateWithQueue(`${API_URL}/office-documents/${id}`, "DELETE", {
+      label: `Delete office document ${id}`,
+      tag: "office-doc-delete"
+    });
+  },
+  // ---------------- ATTENDANCE ----------------
+  getAttendanceSessions: async (params) => {
+    const query = new URLSearchParams();
+    if (params?.class_id) query.append("class_id", String(params.class_id));
+    const response = await fetch(
+      `${API_URL}/attendance/sessions?${query.toString()}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createAttendanceSession: async (data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/attendance/session`,
+      "POST",
+      {
+        body: data,
+        label: `Create attendance session`,
+        tag: "attendance-session-create"
+      }
+    );
+    return result.data ?? result;
+  },
+  closeAttendanceSession: async (id) => {
+    return mutateWithQueue(
+      `${API_URL}/attendance/session/${id}/close`,
+      "PATCH",
+      {
+        label: `Close session ${id}`,
+        tag: "attendance-session-close"
+      }
+    );
+  },
+  getSessionLogs: async (sessionId) => {
+    const response = await fetch(
+      `${API_URL}/attendance/session/${sessionId}/logs`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  // ---------------- CERTIFICATES ----------------
+  getCertificates: async () => {
+    const response = await fetch(`${API_URL}/admin/certificates`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getCertificateFile: async (id, qr = false) => {
+    const response = await fetch(`${API_URL}/admin/certificates/${id}/${qr ? "qr" : "download"}`, { headers: headers() });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Certificate request failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  getEligibleStudents: async (search) => {
+    const query = search ? `?search=${encodeURIComponent(search)}` : "";
+    const response = await fetch(
+      `${API_URL}/admin/certificates/eligible-students${query}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  generateCertificate: async (data) => {
+    const response = await fetch(`${API_URL}/admin/certificates/generate`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(data)
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  batchGenerateCertificates: async (data) => {
+    const response = await fetch(`${API_URL}/admin/certificates/batch`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(data)
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  // ---------------- REPORTS ----------------
+  getEnrollmentReport: async () => {
+    const response = await fetch(`${API_URL}/admin/reports/compliance`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getDeficiencyReport: async () => {
+    const response = await fetch(`${API_URL}/admin/reports/deficiency`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getAttendanceReport: async (params) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value) query.append(key, String(value));
+    });
+    const response = await fetch(
+      `${API_URL}/admin/reports/attendance?${query.toString()}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getAccomplishmentReport: async (params) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== void 0 && value !== null && value !== "") {
+          query.append(key, String(value));
+        }
+      });
+    }
+    const response = await fetch(
+      `${API_URL}/admin/reports/accomplishment?${query.toString()}`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  downloadAccomplishmentPDF: async (params) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== void 0 && value !== null && value !== "") {
+          query.append(key, String(value));
+        }
+      });
+    }
+    const response = await fetch(
+      `${API_URL}/admin/reports/accomplishment/pdf?${query.toString()}`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${getToken$1()}` }
+      }
+    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(
+        error.message || `PDF generation failed (${response.status})`
+      );
+    }
+    return response.blob();
+  },
+  exportAccomplishmentCSV: async (params) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== void 0 && value !== null && value !== "") {
+          query.append(key, String(value));
+        }
+      });
+    }
+    const response = await fetch(
+      `${API_URL}/admin/reports/accomplishment/export?${query.toString()}`,
+      { headers: { Authorization: `Bearer ${getToken$1()}` } }
+    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Export failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  // ---------------- ACADEMIC YEARS ----------------
+  getAcademicYears: async () => {
+    const response = await fetch(`${API_URL}/admin/academic-years`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createAcademicYear: async (data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/academic-years`,
+      "POST",
+      {
+        body: data,
+        label: `Create academic year`,
+        tag: "academic-year-create"
+      }
+    );
+    return result.data ?? result;
+  },
+  updateAcademicYear: async (id, data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/academic-years/${id}`,
+      "PUT",
+      {
+        body: data,
+        label: `Update academic year ${id}`,
+        tag: "academic-year-update"
+      }
+    );
+    return result.data ?? result;
+  },
+  deleteAcademicYear: async (id) => {
+    return mutateWithQueue(
+      `${API_URL}/admin/academic-years/${id}`,
+      "DELETE",
+      {
+        label: `Delete academic year ${id}`,
+        tag: "academic-year-delete"
+      }
+    );
+  },
+  getCurrentAcademicYear: async () => {
+    const response = await fetch(`${API_URL}/admin/academic-years/current`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  // ---------------- BULLETIN ----------------
+  getBulletin: async () => {
+    const response = await fetch(`${API_URL}/bulletin?fresh=${Date.now()}`, {
+      cache: "no-store",
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createBulletin: async (data) => {
+    const result = await mutateWithQueue(`${API_URL}/bulletin`, "POST", {
+      body: data,
+      label: `Create bulletin: ${data.title || ""}`,
+      tag: "bulletin-create"
+    });
+    return result.data ?? result;
+  },
+  updateBulletin: async (id, data) => {
+    const result = await mutateWithQueue(`${API_URL}/bulletin/${id}`, "PUT", {
+      body: data,
+      label: `Update bulletin ${id}`,
+      tag: "bulletin-update"
+    });
+    return result.data ?? result;
+  },
+  deleteBulletin: async (id) => {
+    return mutateWithQueue(`${API_URL}/bulletin/${id}`, "DELETE", {
+      label: `Delete bulletin ${id}`,
+      tag: "bulletin-delete"
+    });
+  },
+  // ---------------- SETTINGS ----------------
+  getSettings: async () => {
+    const response = await fetch(`${API_URL}/settings`, {
+      headers: headers()
+    });
+    return handleResponse(response);
+  },
+  updateSettings: async (data) => {
+    return mutateWithQueue(`${API_URL}/settings`, "PUT", {
+      body: data,
+      label: "Update settings",
+      tag: "settings-update"
+    });
+  },
+  // ---------------- GRADES ----------------
+  getGrades: async (params) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== void 0 && value !== null && value !== "") {
+          query.append(key, String(value));
+        }
+      });
+    }
+    const response = await fetch(`${API_URL}/admin/grades?${query.toString()}`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getGradeScale: async () => {
+    const response = await fetch(`${API_URL}/admin/grades/scale`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getGradeStats: async () => {
+    const response = await fetch(`${API_URL}/admin/grades/stats`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getStudentGrade: async (id) => {
+    const response = await fetch(`${API_URL}/admin/grades/${id}`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  updateGrade: async (id, data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/grades/${id}`,
+      "PUT",
+      {
+        body: data,
+        label: `Update grade for student ${id}`,
+        tag: "grade-update"
+      }
+    );
+    return result.data ?? result;
+  },
+  batchUpdateGrades: async (data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/grades/batch`,
+      "POST",
+      {
+        body: data,
+        label: `Batch update ${data.student_ids.length} grades`,
+        tag: "grade-batch"
+      }
+    );
+    return result.data ?? result;
+  },
+  recalculateGrades: async (params) => {
+    const query = new URLSearchParams();
+    if (params?.component) query.append("component", params.component);
+    const result = await mutateWithQueue(
+      `${API_URL}/admin/grades/recalculate?${query.toString()}`,
+      "POST",
+      {
+        label: "Recalculate all grades",
+        tag: "grade-recalculate"
+      }
+    );
+    return result.data ?? result;
+  },
+  exportGrades: async (params) => {
+    const query = new URLSearchParams();
+    if (params?.component) query.append("component", params.component);
+    const response = await fetch(
+      `${API_URL}/admin/grades/export?${query.toString()}`,
+      { headers: { Authorization: `Bearer ${getToken$1()}` } }
+    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Export failed (${response.status})`);
+    }
+    return response.blob();
+  }
+};
+const ocrApi = {
+  saveOCR: async (data) => {
+    const result = await mutateWithQueue(`${API_URL}/documents/save-ocr`, "POST", {
+      body: data,
+      label: `Save OCR for document ${data.document_id}`,
+      tag: "ocr-save"
+    });
+    return result.data ?? result;
+  },
+  getOCRHistory: async (documentId) => {
+    const response = await fetch(
+      `${API_URL}/documents/${documentId}/ocr-history`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  downloadOCR: async (id) => {
+    const response = await fetch(`${API_URL}/ocr-texts/${id}/download`, {
+      headers: { Authorization: `Bearer ${getToken$1()}` }
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `Download failed (${response.status})`);
+    }
+    return response.blob();
+  },
+  deleteOCR: async (id) => {
+    return mutateWithQueue(`${API_URL}/ocr-texts/${id}`, "DELETE", {
+      label: `Delete OCR ${id}`,
+      tag: "ocr-delete"
+    });
+  },
+  getOCRStats: async () => {
+    const response = await fetch(`${API_URL}/ocr-stats`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  }
+};
+const facultyApi = {
+  getClass: async (id) => {
+    const response = await fetch(`${API_URL}/faculty/class/${id}`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getClasses: async () => {
+    const response = await fetch(`${API_URL}/faculty/classes`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getClassStudents: async (id) => {
+    const response = await fetch(`${API_URL}/faculty/classes/${id}/students`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getDashboard: async () => {
+    const response = await fetch(`${API_URL}/faculty/dashboard`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  getStudents: async (search) => {
+    const query = search ? `?search=${encodeURIComponent(search)}` : "";
+    const response = await fetch(`${API_URL}/faculty/students${query}`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createClass: async (data) => {
+    const result = await mutateWithQueue(`${API_URL}/faculty/classes`, "POST", {
+      body: data,
+      label: `Create class: ${data.name || ""}`,
+      tag: "faculty-class-create"
+    });
+    return result.data ?? result;
+  },
+  updateClass: async (id, data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/faculty/classes/${id}`,
+      "PUT",
+      {
+        body: data,
+        label: `Update class ${id}`,
+        tag: "faculty-class-update"
+      }
+    );
+    return result.data ?? result;
+  },
+  archiveClass: async (id) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/faculty/classes/${id}/archive`,
+      "PATCH",
+      {
+        label: `Archive class ${id}`,
+        tag: "faculty-class-archive"
+      }
+    );
+    return result.data ?? result;
+  },
+  // NOTE: regenerateClassCode REMOVED — join_code concept deleted
+  getClassMaterials: async (classId) => {
+    const response = await fetch(
+      `${API_URL}/faculty/classes/${classId}/materials`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  uploadMaterial: async (classId, formData) => {
+    return mutateWithQueue(
+      `${API_URL}/faculty/classes/${classId}/materials`,
+      "POST",
+      {
+        formData,
+        label: `Upload material to class ${classId}`,
+        tag: "faculty-material-upload"
+      }
+    );
+  },
+  updateMaterial: async (id, data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/faculty/materials/${id}`,
+      "PUT",
+      {
+        body: data,
+        label: `Update material ${id}`,
+        tag: "faculty-material-update"
+      }
+    );
+    return result.data ?? result;
+  },
+  deleteMaterial: async (id) => {
+    return mutateWithQueue(`${API_URL}/faculty/materials/${id}`, "DELETE", {
+      label: `Delete material ${id}`,
+      tag: "faculty-material-delete"
+    });
+  },
+  getAnnouncements: async () => {
+    const response = await fetch(`${API_URL}/faculty/announcements`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createAnnouncement: async (data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/faculty/announcements`,
+      "POST",
+      {
+        body: data,
+        label: `Create announcement: ${data.title || ""}`,
+        tag: "faculty-announcement-create"
+      }
+    );
+    return result.data ?? result;
+  },
+  updateAnnouncement: async (id, data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/faculty/announcements/${id}`,
+      "PUT",
+      {
+        body: data,
+        label: `Update announcement ${id}`,
+        tag: "faculty-announcement-update"
+      }
+    );
+    return result.data ?? result;
+  },
+  deleteAnnouncement: async (id) => {
+    return mutateWithQueue(
+      `${API_URL}/faculty/announcements/${id}`,
+      "DELETE",
+      {
+        label: `Delete announcement ${id}`,
+        tag: "faculty-announcement-delete"
+      }
+    );
+  },
+  getAttendanceSessions: async () => {
+    const response = await fetch(`${API_URL}/attendance/sessions`, {
+      headers: headers()
+    });
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  },
+  createAttendanceSession: async (data) => {
+    const result = await mutateWithQueue(
+      `${API_URL}/attendance/session`,
+      "POST",
+      {
+        body: data,
+        label: "Create attendance session",
+        tag: "faculty-attendance-create"
+      }
+    );
+    return result.data ?? result;
+  },
+  closeAttendanceSession: async (id) => {
+    return mutateWithQueue(
+      `${API_URL}/attendance/session/${id}/close`,
+      "PATCH",
+      {
+        label: `Close session ${id}`,
+        tag: "faculty-attendance-close"
+      }
+    );
+  },
+  getSessionLogs: async (sessionId) => {
+    const response = await fetch(
+      `${API_URL}/attendance/session/${sessionId}/logs`,
+      { headers: headers() }
+    );
+    const result = await handleResponse(response);
+    return result.data ?? result;
+  }
+};
+const identityMethodLabel = (method) => ({ student_id: "Student ID", valid_id: "Other valid ID", faculty_attestation: "No ID · verify in person" })[method] || method;
+async function identityResponse(path, options = {}, asDocument = false) {
+  const token = getToken$1();
+  if (!token) throw new Error("Sign in again to review identities.");
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  options.signal?.addEventListener("abort", abort, { once: true });
+  if (options.signal?.aborted) controller.abort();
+  const timeout = setTimeout(abort, 15e3);
+  try {
+    let response;
+    try {
+      response = await fetch(`${API_URL}${path}`, { ...options, signal: controller.signal, cache: "no-store", headers: { Accept: "application/json", Authorization: `Bearer ${token}`, ...options.headers } });
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      throw new Error("Could not reach the server. Check your connection and refresh the list before retrying.");
+    }
+    if (getToken$1() !== token) throw new Error("Account changed. Reopen identity verification on the correct account.");
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(Object.values(body.errors ?? {}).flat().join(" ") || body.message || "Could not complete this identity request.");
+    }
+    const data = await (asDocument ? response.blob() : response.json());
+    if (getToken$1() !== token) throw new Error("Account changed. Reopen identity verification on the correct account.");
+    return data;
+  } finally {
+    clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
+  }
+}
+async function listIdentityRequests(status, search, page, signal) {
+  const params = new URLSearchParams({ search, page: String(page) });
+  if (status !== "all") params.set("status", status);
+  return identityResponse(`/identity-verifications?${params}`, { signal });
+}
+async function reviewIdentityRequest(request2, decision, reason, confirmed) {
+  if (reason.trim().length < 3) throw new Error("Enter a reason with at least three characters.");
+  if (decision === "approved" && !confirmed) throw new Error("Confirm that you verified the student’s identity before approving.");
+  return identityResponse(`/identity-verifications/${request2.id}/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: request2.version, decision, reason: reason.trim(), identity_confirmed: confirmed }) });
+}
+async function identityDocument(id, signal) {
+  const token = getToken$1();
+  const blob = await identityResponse(`/identity-verifications/${id}/document`, { signal }, true);
+  if (getToken$1() !== token) throw new Error("Account changed. Reopen identity verification on the correct account.");
+  if (!["image/jpeg", "image/png", "application/pdf"].includes(blob.type.split(";")[0])) throw new Error("This ID document cannot be previewed.");
+  return blob;
+}
+function IdentityReviews() {
+  const { user } = useAuth();
+  const [status, setStatus] = reactExports.useState("pending"), [search, setSearch] = reactExports.useState(""), [debounced, setDebounced] = reactExports.useState(""), [page, setPage] = reactExports.useState(1);
+  const [selected, setSelected] = reactExports.useState(null), [reason, setReason] = reactExports.useState(""), [confirmed, setConfirmed] = reactExports.useState(false), [busy, setBusy] = reactExports.useState(false), [message, setMessage] = reactExports.useState(""), [error, setError] = reactExports.useState("");
+  const [preview, setPreview] = reactExports.useState(null), [loadingDocument, setLoadingDocument] = reactExports.useState(false);
+  const submitLock = reactExports.useRef(false), previewRequest = reactExports.useRef(null), generation = reactExports.useRef(0);
+  reactExports.useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebounced(search.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const query = useQuery({ queryKey: ["identity-reviews", user?.id, status, debounced, page], queryFn: ({ signal }) => listIdentityRequests(status, debounced, page, signal), enabled: !!user?.id, refetchInterval: 3e4, retry: false, gcTime: 0 });
+  reactExports.useEffect(() => {
+    generation.current++;
+    previewRequest.current?.abort();
+    setSelected(null);
+    setPreview(null);
+    setMessage("");
+    setError("");
+  }, [user?.id]);
+  reactExports.useEffect(() => () => {
+    generation.current++;
+    previewRequest.current?.abort();
+  }, []);
+  reactExports.useEffect(() => () => {
+    if (preview) URL.revokeObjectURL(preview.url);
+  }, [preview]);
+  function open(row) {
+    generation.current++;
+    previewRequest.current?.abort();
+    setPreview(null);
+    setSelected(row);
+    setReason("");
+    setConfirmed(false);
+    setError("");
+    setMessage("");
+    setLoadingDocument(false);
+  }
+  function close() {
+    if (busy) return;
+    generation.current++;
+    previewRequest.current?.abort();
+    setPreview(null);
+    setSelected(null);
+    setLoadingDocument(false);
+  }
+  async function showDocument() {
+    if (!selected || loadingDocument) return;
+    const requestGeneration = generation.current;
+    const controller = new AbortController();
+    previewRequest.current?.abort();
+    previewRequest.current = controller;
+    setLoadingDocument(true);
+    setError("");
+    try {
+      const blob = await identityDocument(selected.id, controller.signal);
+      if (requestGeneration !== generation.current || controller.signal.aborted) return;
+      setPreview({ url: URL.createObjectURL(blob), type: blob.type.split(";")[0] });
+    } catch (e2) {
+      if (!controller.signal.aborted && requestGeneration === generation.current) setError(e2.message);
+    } finally {
+      if (requestGeneration === generation.current) setLoadingDocument(false);
+    }
+  }
+  async function decide(decision) {
+    if (!selected || submitLock.current) return;
+    submitLock.current = true;
+    setBusy(true);
+    setError("");
+    const requestGeneration = generation.current;
+    try {
+      await reviewIdentityRequest(selected, decision, reason, confirmed);
+      if (requestGeneration !== generation.current) return;
+      setSelected(null);
+      setPreview(null);
+      setMessage(decision === "approved" ? "Identity approved. The student can now register their face." : "Request rejected. The student can read your reason and submit again.");
+      await query.refetch();
+    } catch (e2) {
+      if (requestGeneration === generation.current) setError(e2.message);
+    } finally {
+      submitLock.current = false;
+      setBusy(false);
+    }
+  }
+  const rows = query.data?.data ?? [];
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-5", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("header", { children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { className: "text-2xl font-bold text-slate-900", children: "Identity verification" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-slate-600 mt-1", children: [
+        "Review identity before new face registration. ",
+        user?.role === "faculty" ? "Only students in your active assigned classes are shown." : "Review student ID evidence or faculty verification requests."
+      ] })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white border rounded-xl p-4 flex flex-wrap items-end gap-3", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "flex-1 min-w-56", children: [
+        "Search student",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input w-full mt-1", placeholder: "Name or student ID", value: search, onChange: (e2) => setSearch(e2.target.value) })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
+        "Status",
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input block mt-1", value: status, onChange: (e2) => {
+          setStatus(e2.target.value);
+          setPage(1);
+        }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "pending", children: "Pending approval" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "approved", children: "Approved" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "rejected", children: "Rejected" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "all", children: "All requests" })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", onClick: () => query.refetch(), disabled: query.isFetching, children: "Refresh" })
+    ] }),
+    message && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "status", className: "rounded-lg bg-emerald-50 text-emerald-800 p-3", children: message }),
+    query.error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "bg-red-50 text-red-800 p-3 rounded-lg", children: query.error.message }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-white border rounded-xl overflow-x-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "w-full text-left", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { className: "bg-slate-900 text-white", children: /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: ["Student", "ID / section", "Verification option", "Status", "Action"].map((v2) => /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "p-3", children: v2 }, v2)) }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("tbody", { children: [
+        query.isLoading ? /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 5, className: "p-6", children: "Loading identity requests…" }) }) : rows.map((row) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { className: "border-b", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3 font-medium", children: row.student.full_name }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { className: "p-3", children: [
+            row.student.student_id,
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-sm text-slate-500", children: [
+              row.student.course,
+              " · ",
+              row.student.section || "No section"
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3", children: identityMethodLabel(row.method) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3 capitalize", children: row.status }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3", children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", onClick: () => open(row), children: row.status === "pending" ? "Review" : "View decision" }) })
+        ] }, row.id)),
+        !query.isLoading && !rows.length && !query.error && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 5, className: "p-6 text-slate-600", children: "No identity requests match these filters." }) })
+      ] })
+    ] }) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex justify-between items-center", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+        query.data?.meta.total ?? 0,
+        " requests · Page ",
+        page,
+        " of ",
+        query.data?.meta.last_page ?? 1
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: page <= 1 || query.isFetching, onClick: () => setPage((p2) => p2 - 1), children: "Previous" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: !query.data || page >= query.data.meta.last_page || query.isFetching, onClick: () => setPage((p2) => p2 + 1), children: "Next" })
+      ] })
+    ] }),
+    selected && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "fixed inset-0 z-50 bg-black/50 p-4 flex items-center justify-center", role: "dialog", "aria-modal": "true", "aria-labelledby": "identity-review-title", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("header", { className: "flex justify-between items-start", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { id: "identity-review-title", className: "text-xl font-bold", children: selected.student.full_name }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { children: [
+            selected.student.student_id,
+            " · ",
+            identityMethodLabel(selected.method)
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { "aria-label": "Close identity review", className: "btn btn-secondary", disabled: busy, onClick: close, children: "Close" })
+      ] }),
+      selected.note && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "p-3 rounded bg-slate-50", children: [
+        "Student note: ",
+        selected.note
+      ] }),
+      selected.method === "faculty_attestation" ? /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "bg-amber-50 text-amber-900 p-3 rounded", children: "No ID was provided. Meet the student and verify their identity against your class roster before approving." }) : /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-slate-600", children: "Check that the ID belongs to this student. Uploading an ID alone does not approve registration." }),
+      selected.has_document && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", onClick: showDocument, disabled: loadingDocument, children: loadingDocument ? "Loading private ID…" : "View submitted ID" }),
+      preview && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "border rounded-lg p-3", children: [
+        preview.type.startsWith("image/") ? /* @__PURE__ */ jsxRuntimeExports.jsx("img", { src: preview.url, alt: "Submitted identity document", className: "max-h-96 mx-auto object-contain" }) : /* @__PURE__ */ jsxRuntimeExports.jsx("iframe", { title: "Submitted identity document", className: "w-full h-96", src: preview.url }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("a", { className: "underline block mt-2", href: preview.url, download: `identity-${selected.student.student_id}.${preview.type === "application/pdf" ? "pdf" : preview.type === "image/png" ? "png" : "jpg"}`, children: "Download for review" })
+      ] }),
+      selected.status === "pending" ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "flex gap-2 items-start", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "checkbox", className: "mt-1", checked: confirmed, disabled: busy, onChange: (e2) => setConfirmed(e2.target.checked) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "I have verified that this person is the student named above, using their ID or an in-person check." })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
+          "Review reason",
+          /* @__PURE__ */ jsxRuntimeExports.jsx("textarea", { className: "input block w-full mt-1", rows: 3, maxLength: 500, value: reason, disabled: busy, onChange: (e2) => setReason(e2.target.value), placeholder: "Explain your identity check or why the request is rejected" })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-3", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-primary", disabled: busy || !confirmed || reason.trim().length < 3, onClick: () => decide("approved"), children: busy ? "Saving…" : "Approve identity" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy || reason.trim().length < 3, onClick: () => decide("rejected"), children: "Reject request" })
+        ] })
+      ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "bg-slate-50 rounded p-3", children: [
+        "Decision: ",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "capitalize", children: selected.status }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
+        selected.review_notes || "No review note provided."
+      ] }),
+      error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "bg-red-50 text-red-800 rounded p-3", children: error })
+    ] }) })
+  ] });
+}
+var reactDomExports = requireReactDom();
+function _extends$2() {
+  return _extends$2 = Object.assign ? Object.assign.bind() : function(n2) {
+    for (var e2 = 1; e2 < arguments.length; e2++) {
+      var t2 = arguments[e2];
+      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
+    }
+    return n2;
+  }, _extends$2.apply(null, arguments);
+}
+var Action;
+(function(Action2) {
+  Action2["Pop"] = "POP";
+  Action2["Push"] = "PUSH";
+  Action2["Replace"] = "REPLACE";
+})(Action || (Action = {}));
+const PopStateEventType = "popstate";
+function createBrowserHistory(options) {
+  if (options === void 0) {
+    options = {};
+  }
+  function createBrowserLocation(window2, globalHistory) {
+    let {
+      pathname,
+      search,
+      hash
+    } = window2.location;
+    return createLocation(
+      "",
+      {
+        pathname,
+        search,
+        hash
+      },
+      // state defaults to `null` because `window.history.state` does
+      globalHistory.state && globalHistory.state.usr || null,
+      globalHistory.state && globalHistory.state.key || "default"
+    );
+  }
+  function createBrowserHref(window2, to) {
+    return typeof to === "string" ? to : createPath(to);
+  }
+  return getUrlBasedHistory(createBrowserLocation, createBrowserHref, null, options);
+}
+function invariant(value, message) {
+  if (value === false || value === null || typeof value === "undefined") {
+    throw new Error(message);
+  }
+}
+function warning(cond, message) {
+  if (!cond) {
+    if (typeof console !== "undefined") console.warn(message);
+    try {
+      throw new Error(message);
+    } catch (e2) {
+    }
+  }
+}
+function createKey() {
+  return Math.random().toString(36).substr(2, 8);
+}
+function getHistoryState(location, index) {
+  return {
+    usr: location.state,
+    key: location.key,
+    idx: index
+  };
+}
+function createLocation(current, to, state, key) {
+  if (state === void 0) {
+    state = null;
+  }
+  let location = _extends$2({
+    pathname: typeof current === "string" ? current : current.pathname,
+    search: "",
+    hash: ""
+  }, typeof to === "string" ? parsePath(to) : to, {
+    state,
+    // TODO: This could be cleaned up.  push/replace should probably just take
+    // full Locations now and avoid the need to run through this flow at all
+    // But that's a pretty big refactor to the current test suite so going to
+    // keep as is for the time being and just let any incoming keys take precedence
+    key: to && to.key || key || createKey()
+  });
+  return location;
+}
+function createPath(_ref) {
+  let {
+    pathname = "/",
+    search = "",
+    hash = ""
+  } = _ref;
+  if (search && search !== "?") pathname += search.charAt(0) === "?" ? search : "?" + search;
+  if (hash && hash !== "#") pathname += hash.charAt(0) === "#" ? hash : "#" + hash;
+  return pathname;
+}
+function parsePath(path) {
+  let parsedPath = {};
+  if (path) {
+    let hashIndex = path.indexOf("#");
+    if (hashIndex >= 0) {
+      parsedPath.hash = path.substr(hashIndex);
+      path = path.substr(0, hashIndex);
+    }
+    let searchIndex = path.indexOf("?");
+    if (searchIndex >= 0) {
+      parsedPath.search = path.substr(searchIndex);
+      path = path.substr(0, searchIndex);
+    }
+    if (path) {
+      parsedPath.pathname = path;
+    }
+  }
+  return parsedPath;
+}
+function getUrlBasedHistory(getLocation, createHref, validateLocation, options) {
+  if (options === void 0) {
+    options = {};
+  }
+  let {
+    window: window2 = document.defaultView,
+    v5Compat = false
+  } = options;
+  let globalHistory = window2.history;
+  let action = Action.Pop;
+  let listener = null;
+  let index = getIndex();
+  if (index == null) {
+    index = 0;
+    globalHistory.replaceState(_extends$2({}, globalHistory.state, {
+      idx: index
+    }), "");
+  }
+  function getIndex() {
+    let state = globalHistory.state || {
+      idx: null
+    };
+    return state.idx;
+  }
+  function handlePop() {
+    action = Action.Pop;
+    let nextIndex = getIndex();
+    let delta = nextIndex == null ? null : nextIndex - index;
+    index = nextIndex;
+    if (listener) {
+      listener({
+        action,
+        location: history.location,
+        delta
+      });
+    }
+  }
+  function push(to, state) {
+    action = Action.Push;
+    let location = createLocation(history.location, to, state);
+    index = getIndex() + 1;
+    let historyState = getHistoryState(location, index);
+    let url = history.createHref(location);
+    try {
+      globalHistory.pushState(historyState, "", url);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "DataCloneError") {
+        throw error;
+      }
+      window2.location.assign(url);
+    }
+    if (v5Compat && listener) {
+      listener({
+        action,
+        location: history.location,
+        delta: 1
+      });
+    }
+  }
+  function replace(to, state) {
+    action = Action.Replace;
+    let location = createLocation(history.location, to, state);
+    index = getIndex();
+    let historyState = getHistoryState(location, index);
+    let url = history.createHref(location);
+    globalHistory.replaceState(historyState, "", url);
+    if (v5Compat && listener) {
+      listener({
+        action,
+        location: history.location,
+        delta: 0
+      });
+    }
+  }
+  function createURL(to) {
+    let base = window2.location.origin !== "null" ? window2.location.origin : window2.location.href;
+    let href = typeof to === "string" ? to : createPath(to);
+    href = href.replace(/ $/, "%20");
+    invariant(base, "No window.location.(origin|href) available to create URL for href: " + href);
+    return new URL(href, base);
+  }
+  let history = {
+    get action() {
+      return action;
+    },
+    get location() {
+      return getLocation(window2, globalHistory);
+    },
+    listen(fn) {
+      if (listener) {
+        throw new Error("A history only accepts one active listener");
+      }
+      window2.addEventListener(PopStateEventType, handlePop);
+      listener = fn;
+      return () => {
+        window2.removeEventListener(PopStateEventType, handlePop);
+        listener = null;
+      };
+    },
+    createHref(to) {
+      return createHref(window2, to);
+    },
+    createURL,
+    encodeLocation(to) {
+      let url = createURL(to);
+      return {
+        pathname: url.pathname,
+        search: url.search,
+        hash: url.hash
+      };
+    },
+    push,
+    replace,
+    go(n2) {
+      return globalHistory.go(n2);
+    }
+  };
+  return history;
+}
+var ResultType;
+(function(ResultType2) {
+  ResultType2["data"] = "data";
+  ResultType2["deferred"] = "deferred";
+  ResultType2["redirect"] = "redirect";
+  ResultType2["error"] = "error";
+})(ResultType || (ResultType = {}));
+function matchRoutes(routes, locationArg, basename) {
+  if (basename === void 0) {
+    basename = "/";
+  }
+  return matchRoutesImpl(routes, locationArg, basename);
+}
+function matchRoutesImpl(routes, locationArg, basename, allowPartial) {
+  let location = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
+  let pathname = stripBasename(location.pathname || "/", basename);
+  if (pathname == null) {
+    return null;
+  }
+  let branches = flattenRoutes(routes);
+  rankRouteBranches(branches);
+  let matches = null;
+  let decoded = decodePath(pathname);
+  for (let i2 = 0; matches == null && i2 < branches.length; ++i2) {
+    matches = matchRouteBranch(branches[i2], decoded);
+  }
+  return matches;
+}
+function flattenRoutes(routes, branches, parentsMeta, parentPath) {
+  if (branches === void 0) {
+    branches = [];
+  }
+  if (parentsMeta === void 0) {
+    parentsMeta = [];
+  }
+  if (parentPath === void 0) {
+    parentPath = "";
+  }
+  let flattenRoute = (route, index, relativePath) => {
+    let meta = {
+      relativePath: relativePath === void 0 ? route.path || "" : relativePath,
+      caseSensitive: route.caseSensitive === true,
+      childrenIndex: index,
+      route
+    };
+    if (meta.relativePath.startsWith("/")) {
+      invariant(meta.relativePath.startsWith(parentPath), 'Absolute route path "' + meta.relativePath + '" nested under path ' + ('"' + parentPath + '" is not valid. An absolute child route path ') + "must start with the combined path of all its parent routes.");
+      meta.relativePath = meta.relativePath.slice(parentPath.length);
+    }
+    let path = joinPaths([parentPath, meta.relativePath]);
+    let routesMeta = parentsMeta.concat(meta);
+    if (route.children && route.children.length > 0) {
+      invariant(
+        // Our types know better, but runtime JS may not!
+        // @ts-expect-error
+        route.index !== true,
+        "Index routes must not have child routes. Please remove " + ('all child routes from route path "' + path + '".')
+      );
+      flattenRoutes(route.children, branches, routesMeta, path);
+    }
+    if (route.path == null && !route.index) {
+      return;
+    }
+    branches.push({
+      path,
+      score: computeScore(path, route.index),
+      routesMeta
+    });
+  };
+  routes.forEach((route, index) => {
+    var _route$path;
+    if (route.path === "" || !((_route$path = route.path) != null && _route$path.includes("?"))) {
+      flattenRoute(route, index);
+    } else {
+      for (let exploded of explodeOptionalSegments(route.path)) {
+        flattenRoute(route, index, exploded);
+      }
+    }
+  });
+  return branches;
+}
+function explodeOptionalSegments(path) {
+  let segments = path.split("/");
+  if (segments.length === 0) return [];
+  let [first, ...rest] = segments;
+  let isOptional = first.endsWith("?");
+  let required = first.replace(/\?$/, "");
+  if (rest.length === 0) {
+    return isOptional ? [required, ""] : [required];
+  }
+  let restExploded = explodeOptionalSegments(rest.join("/"));
+  let result = [];
+  result.push(...restExploded.map((subpath) => subpath === "" ? required : [required, subpath].join("/")));
+  if (isOptional) {
+    result.push(...restExploded);
+  }
+  return result.map((exploded) => path.startsWith("/") && exploded === "" ? "/" : exploded);
+}
+function rankRouteBranches(branches) {
+  branches.sort((a2, b) => a2.score !== b.score ? b.score - a2.score : compareIndexes(a2.routesMeta.map((meta) => meta.childrenIndex), b.routesMeta.map((meta) => meta.childrenIndex)));
+}
+const paramRe = /^:[\w-]+$/;
+const dynamicSegmentValue = 3;
+const indexRouteValue = 2;
+const emptySegmentValue = 1;
+const staticSegmentValue = 10;
+const splatPenalty = -2;
+const isSplat = (s2) => s2 === "*";
+function computeScore(path, index) {
+  let segments = path.split("/");
+  let initialScore = segments.length;
+  if (segments.some(isSplat)) {
+    initialScore += splatPenalty;
+  }
+  if (index) {
+    initialScore += indexRouteValue;
+  }
+  return segments.filter((s2) => !isSplat(s2)).reduce((score, segment) => score + (paramRe.test(segment) ? dynamicSegmentValue : segment === "" ? emptySegmentValue : staticSegmentValue), initialScore);
+}
+function compareIndexes(a2, b) {
+  let siblings = a2.length === b.length && a2.slice(0, -1).every((n2, i2) => n2 === b[i2]);
+  return siblings ? (
+    // If two routes are siblings, we should try to match the earlier sibling
+    // first. This allows people to have fine-grained control over the matching
+    // behavior by simply putting routes with identical paths in the order they
+    // want them tried.
+    a2[a2.length - 1] - b[b.length - 1]
+  ) : (
+    // Otherwise, it doesn't really make sense to rank non-siblings by index,
+    // so they sort equally.
+    0
+  );
+}
+function matchRouteBranch(branch, pathname, allowPartial) {
+  let {
+    routesMeta
+  } = branch;
+  let matchedParams = {};
+  let matchedPathname = "/";
+  let matches = [];
+  for (let i2 = 0; i2 < routesMeta.length; ++i2) {
+    let meta = routesMeta[i2];
+    let end = i2 === routesMeta.length - 1;
+    let remainingPathname = matchedPathname === "/" ? pathname : pathname.slice(matchedPathname.length) || "/";
+    let match = matchPath({
+      path: meta.relativePath,
+      caseSensitive: meta.caseSensitive,
+      end
+    }, remainingPathname);
+    let route = meta.route;
+    if (!match) {
+      return null;
+    }
+    Object.assign(matchedParams, match.params);
+    matches.push({
+      // TODO: Can this as be avoided?
+      params: matchedParams,
+      pathname: joinPaths([matchedPathname, match.pathname]),
+      pathnameBase: normalizePathname(joinPaths([matchedPathname, match.pathnameBase])),
+      route
+    });
+    if (match.pathnameBase !== "/") {
+      matchedPathname = joinPaths([matchedPathname, match.pathnameBase]);
+    }
+  }
+  return matches;
+}
+function matchPath(pattern, pathname) {
+  if (typeof pattern === "string") {
+    pattern = {
+      path: pattern,
+      caseSensitive: false,
+      end: true
+    };
+  }
+  let [matcher, compiledParams] = compilePath(pattern.path, pattern.caseSensitive, pattern.end);
+  let match = pathname.match(matcher);
+  if (!match) return null;
+  let matchedPathname = match[0];
+  let pathnameBase = matchedPathname.replace(/(.)\/+$/, "$1");
+  let captureGroups = match.slice(1);
+  let params = compiledParams.reduce((memo, _ref, index) => {
+    let {
+      paramName,
+      isOptional
+    } = _ref;
+    if (paramName === "*") {
+      let splatValue = captureGroups[index] || "";
+      pathnameBase = matchedPathname.slice(0, matchedPathname.length - splatValue.length).replace(/(.)\/+$/, "$1");
+    }
+    const value = captureGroups[index];
+    if (isOptional && !value) {
+      memo[paramName] = void 0;
+    } else {
+      memo[paramName] = (value || "").replace(/%2F/g, "/");
+    }
+    return memo;
+  }, {});
+  return {
+    params,
+    pathname: matchedPathname,
+    pathnameBase,
+    pattern
+  };
+}
+function compilePath(path, caseSensitive, end) {
+  if (caseSensitive === void 0) {
+    caseSensitive = false;
+  }
+  if (end === void 0) {
+    end = true;
+  }
+  warning(path === "*" || !path.endsWith("*") || path.endsWith("/*"), 'Route path "' + path + '" will be treated as if it were ' + ('"' + path.replace(/\*$/, "/*") + '" because the `*` character must ') + "always follow a `/` in the pattern. To get rid of this warning, " + ('please change the route path to "' + path.replace(/\*$/, "/*") + '".'));
+  let params = [];
+  let regexpSource = "^" + path.replace(/\/*\*?$/, "").replace(/^\/*/, "/").replace(/[\\.*+^${}|()[\]]/g, "\\$&").replace(/\/:([\w-]+)(\?)?/g, (_2, paramName, isOptional) => {
+    params.push({
+      paramName,
+      isOptional: isOptional != null
+    });
+    return isOptional ? "/?([^\\/]+)?" : "/([^\\/]+)";
+  });
+  if (path.endsWith("*")) {
+    params.push({
+      paramName: "*"
+    });
+    regexpSource += path === "*" || path === "/*" ? "(.*)$" : "(?:\\/(.+)|\\/*)$";
+  } else if (end) {
+    regexpSource += "\\/*$";
+  } else if (path !== "" && path !== "/") {
+    regexpSource += "(?:(?=\\/|$))";
+  } else ;
+  let matcher = new RegExp(regexpSource, caseSensitive ? void 0 : "i");
+  return [matcher, params];
+}
+function decodePath(value) {
+  try {
+    return value.split("/").map((v2) => decodeURIComponent(v2).replace(/\//g, "%2F")).join("/");
+  } catch (error) {
+    warning(false, 'The URL path "' + value + '" could not be decoded because it is is a malformed URL segment. This is probably due to a bad percent ' + ("encoding (" + error + ")."));
+    return value;
+  }
+}
+function stripBasename(pathname, basename) {
+  if (basename === "/") return pathname;
+  if (!pathname.toLowerCase().startsWith(basename.toLowerCase())) {
+    return null;
+  }
+  let startIndex = basename.endsWith("/") ? basename.length - 1 : basename.length;
+  let nextChar = pathname.charAt(startIndex);
+  if (nextChar && nextChar !== "/") {
+    return null;
+  }
+  return pathname.slice(startIndex) || "/";
+}
+function resolvePath(to, fromPathname) {
+  if (fromPathname === void 0) {
+    fromPathname = "/";
+  }
+  let {
+    pathname: toPathname,
+    search = "",
+    hash = ""
+  } = typeof to === "string" ? parsePath(to) : to;
+  let pathname;
+  if (toPathname) {
+    toPathname = removeDoubleSlashes(toPathname);
+    if (toPathname.startsWith("/")) {
+      pathname = resolvePathname(toPathname.substring(1), "/");
+    } else {
+      pathname = resolvePathname(toPathname, fromPathname);
+    }
+  } else {
+    pathname = fromPathname;
+  }
+  return {
+    pathname,
+    search: normalizeSearch$1(search),
+    hash: normalizeHash(hash)
+  };
+}
+function resolvePathname(relativePath, fromPathname) {
+  let segments = fromPathname.replace(/\/+$/, "").split("/");
+  let relativeSegments = relativePath.split("/");
+  relativeSegments.forEach((segment) => {
+    if (segment === "..") {
+      if (segments.length > 1) segments.pop();
+    } else if (segment !== ".") {
+      segments.push(segment);
+    }
+  });
+  return segments.length > 1 ? segments.join("/") : "/";
+}
+function getInvalidPathError(char, field, dest, path) {
+  return "Cannot include a '" + char + "' character in a manually specified " + ("`to." + field + "` field [" + JSON.stringify(path) + "].  Please separate it out to the ") + ("`to." + dest + "` field. Alternatively you may provide the full path as ") + 'a string in <Link to="..."> and the router will parse it for you.';
+}
+function getPathContributingMatches(matches) {
+  return matches.filter((match, index) => index === 0 || match.route.path && match.route.path.length > 0);
+}
+function getResolveToMatches(matches, v7_relativeSplatPath) {
+  let pathMatches = getPathContributingMatches(matches);
+  if (v7_relativeSplatPath) {
+    return pathMatches.map((match, idx) => idx === pathMatches.length - 1 ? match.pathname : match.pathnameBase);
+  }
+  return pathMatches.map((match) => match.pathnameBase);
+}
+function resolveTo(toArg, routePathnames, locationPathname, isPathRelative) {
+  if (isPathRelative === void 0) {
+    isPathRelative = false;
+  }
+  let to;
+  if (typeof toArg === "string") {
+    to = parsePath(toArg);
+  } else {
+    to = _extends$2({}, toArg);
+    invariant(!to.pathname || !to.pathname.includes("?"), getInvalidPathError("?", "pathname", "search", to));
+    invariant(!to.pathname || !to.pathname.includes("#"), getInvalidPathError("#", "pathname", "hash", to));
+    invariant(!to.search || !to.search.includes("#"), getInvalidPathError("#", "search", "hash", to));
+  }
+  let isEmptyPath = toArg === "" || to.pathname === "";
+  let toPathname = isEmptyPath ? "/" : to.pathname;
+  let from;
+  if (toPathname == null) {
+    from = locationPathname;
+  } else {
+    let routePathnameIndex = routePathnames.length - 1;
+    if (!isPathRelative && toPathname.startsWith("..")) {
+      let toSegments = toPathname.split("/");
+      while (toSegments[0] === "..") {
+        toSegments.shift();
+        routePathnameIndex -= 1;
+      }
+      to.pathname = toSegments.join("/");
+    }
+    from = routePathnameIndex >= 0 ? routePathnames[routePathnameIndex] : "/";
+  }
+  let path = resolvePath(to, from);
+  let hasExplicitTrailingSlash = toPathname && toPathname !== "/" && toPathname.endsWith("/");
+  let hasCurrentTrailingSlash = (isEmptyPath || toPathname === ".") && locationPathname.endsWith("/");
+  if (!path.pathname.endsWith("/") && (hasExplicitTrailingSlash || hasCurrentTrailingSlash)) {
+    path.pathname += "/";
+  }
+  return path;
+}
+const removeDoubleSlashes = (path) => path.replace(/\/\/+/g, "/");
+const joinPaths = (paths) => removeDoubleSlashes(paths.join("/"));
+const normalizePathname = (pathname) => pathname.replace(/\/+$/, "").replace(/^\/*/, "/");
+const normalizeSearch$1 = (search) => !search || search === "?" ? "" : search.startsWith("?") ? search : "?" + search;
+const normalizeHash = (hash) => !hash || hash === "#" ? "" : hash.startsWith("#") ? hash : "#" + hash;
+function isRouteErrorResponse(error) {
+  return error != null && typeof error.status === "number" && typeof error.statusText === "string" && typeof error.internal === "boolean" && "data" in error;
+}
+const validMutationMethodsArr = ["post", "put", "patch", "delete"];
+new Set(validMutationMethodsArr);
+const validRequestMethodsArr = ["get", ...validMutationMethodsArr];
+new Set(validRequestMethodsArr);
+function _extends$1() {
+  return _extends$1 = Object.assign ? Object.assign.bind() : function(n2) {
+    for (var e2 = 1; e2 < arguments.length; e2++) {
+      var t2 = arguments[e2];
+      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
+    }
+    return n2;
+  }, _extends$1.apply(null, arguments);
+}
+const DataRouterContext = /* @__PURE__ */ reactExports.createContext(null);
+const DataRouterStateContext = /* @__PURE__ */ reactExports.createContext(null);
+const NavigationContext = /* @__PURE__ */ reactExports.createContext(null);
+const LocationContext = /* @__PURE__ */ reactExports.createContext(null);
+const RouteContext = /* @__PURE__ */ reactExports.createContext({
+  outlet: null,
+  matches: [],
+  isDataRoute: false
+});
+const RouteErrorContext = /* @__PURE__ */ reactExports.createContext(null);
+function useHref(to, _temp) {
+  let {
+    relative
+  } = _temp === void 0 ? {} : _temp;
+  !useInRouterContext() ? invariant(false) : void 0;
+  let {
+    basename,
+    navigator: navigator2
+  } = reactExports.useContext(NavigationContext);
+  let {
+    hash,
+    pathname,
+    search
+  } = useResolvedPath(to, {
+    relative
+  });
+  let joinedPathname = pathname;
+  if (basename !== "/") {
+    joinedPathname = pathname === "/" ? basename : joinPaths([basename, pathname]);
+  }
+  return navigator2.createHref({
+    pathname: joinedPathname,
+    search,
+    hash
+  });
+}
+function useInRouterContext() {
+  return reactExports.useContext(LocationContext) != null;
+}
+function useLocation() {
+  !useInRouterContext() ? invariant(false) : void 0;
+  return reactExports.useContext(LocationContext).location;
+}
+function useIsomorphicLayoutEffect(cb) {
+  let isStatic = reactExports.useContext(NavigationContext).static;
+  if (!isStatic) {
+    reactExports.useLayoutEffect(cb);
+  }
+}
+function useNavigate() {
+  let {
+    isDataRoute
+  } = reactExports.useContext(RouteContext);
+  return isDataRoute ? useNavigateStable() : useNavigateUnstable();
+}
+function useNavigateUnstable() {
+  !useInRouterContext() ? invariant(false) : void 0;
+  let dataRouterContext = reactExports.useContext(DataRouterContext);
+  let {
+    basename,
+    future,
+    navigator: navigator2
+  } = reactExports.useContext(NavigationContext);
+  let {
+    matches
+  } = reactExports.useContext(RouteContext);
+  let {
+    pathname: locationPathname
+  } = useLocation();
+  let routePathnamesJson = JSON.stringify(getResolveToMatches(matches, future.v7_relativeSplatPath));
+  let activeRef = reactExports.useRef(false);
+  useIsomorphicLayoutEffect(() => {
+    activeRef.current = true;
+  });
+  let navigate = reactExports.useCallback(function(to, options) {
+    if (options === void 0) {
+      options = {};
+    }
+    if (!activeRef.current) return;
+    if (typeof to === "number") {
+      navigator2.go(to);
+      return;
+    }
+    let path = resolveTo(to, JSON.parse(routePathnamesJson), locationPathname, options.relative === "path");
+    if (dataRouterContext == null && basename !== "/") {
+      path.pathname = path.pathname === "/" ? basename : joinPaths([basename, path.pathname]);
+    }
+    (!!options.replace ? navigator2.replace : navigator2.push)(path, options.state, options);
+  }, [basename, navigator2, routePathnamesJson, locationPathname, dataRouterContext]);
+  return navigate;
+}
+const OutletContext = /* @__PURE__ */ reactExports.createContext(null);
+function useOutlet(context) {
+  let outlet = reactExports.useContext(RouteContext).outlet;
+  if (outlet) {
+    return /* @__PURE__ */ reactExports.createElement(OutletContext.Provider, {
+      value: context
+    }, outlet);
+  }
+  return outlet;
+}
+function useParams() {
+  let {
+    matches
+  } = reactExports.useContext(RouteContext);
+  let routeMatch = matches[matches.length - 1];
+  return routeMatch ? routeMatch.params : {};
+}
+function useResolvedPath(to, _temp2) {
+  let {
+    relative
+  } = _temp2 === void 0 ? {} : _temp2;
+  let {
+    future
+  } = reactExports.useContext(NavigationContext);
+  let {
+    matches
+  } = reactExports.useContext(RouteContext);
+  let {
+    pathname: locationPathname
+  } = useLocation();
+  let routePathnamesJson = JSON.stringify(getResolveToMatches(matches, future.v7_relativeSplatPath));
+  return reactExports.useMemo(() => resolveTo(to, JSON.parse(routePathnamesJson), locationPathname, relative === "path"), [to, routePathnamesJson, locationPathname, relative]);
+}
+function useRoutes(routes, locationArg) {
+  return useRoutesImpl(routes, locationArg);
+}
+function useRoutesImpl(routes, locationArg, dataRouterState, future) {
+  !useInRouterContext() ? invariant(false) : void 0;
+  let {
+    navigator: navigator2
+  } = reactExports.useContext(NavigationContext);
+  let {
+    matches: parentMatches
+  } = reactExports.useContext(RouteContext);
+  let routeMatch = parentMatches[parentMatches.length - 1];
+  let parentParams = routeMatch ? routeMatch.params : {};
+  routeMatch ? routeMatch.pathname : "/";
+  let parentPathnameBase = routeMatch ? routeMatch.pathnameBase : "/";
+  routeMatch && routeMatch.route;
+  let locationFromContext = useLocation();
+  let location;
+  if (locationArg) {
+    var _parsedLocationArg$pa;
+    let parsedLocationArg = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
+    !(parentPathnameBase === "/" || ((_parsedLocationArg$pa = parsedLocationArg.pathname) == null ? void 0 : _parsedLocationArg$pa.startsWith(parentPathnameBase))) ? invariant(false) : void 0;
+    location = parsedLocationArg;
+  } else {
+    location = locationFromContext;
+  }
+  let pathname = location.pathname || "/";
+  let remainingPathname = pathname;
+  if (parentPathnameBase !== "/") {
+    let parentSegments = parentPathnameBase.replace(/^\//, "").split("/");
+    let segments = pathname.replace(/^\//, "").split("/");
+    remainingPathname = "/" + segments.slice(parentSegments.length).join("/");
+  }
+  let matches = matchRoutes(routes, {
+    pathname: remainingPathname
+  });
+  let renderedMatches = _renderMatches(matches && matches.map((match) => Object.assign({}, match, {
+    params: Object.assign({}, parentParams, match.params),
+    pathname: joinPaths([
+      parentPathnameBase,
+      // Re-encode pathnames that were decoded inside matchRoutes
+      navigator2.encodeLocation ? navigator2.encodeLocation(match.pathname).pathname : match.pathname
+    ]),
+    pathnameBase: match.pathnameBase === "/" ? parentPathnameBase : joinPaths([
+      parentPathnameBase,
+      // Re-encode pathnames that were decoded inside matchRoutes
+      navigator2.encodeLocation ? navigator2.encodeLocation(match.pathnameBase).pathname : match.pathnameBase
+    ])
+  })), parentMatches, dataRouterState, future);
+  if (locationArg && renderedMatches) {
+    return /* @__PURE__ */ reactExports.createElement(LocationContext.Provider, {
+      value: {
+        location: _extends$1({
+          pathname: "/",
+          search: "",
+          hash: "",
+          state: null,
+          key: "default"
+        }, location),
+        navigationType: Action.Pop
+      }
+    }, renderedMatches);
+  }
+  return renderedMatches;
+}
+function DefaultErrorComponent() {
+  let error = useRouteError();
+  let message = isRouteErrorResponse(error) ? error.status + " " + error.statusText : error instanceof Error ? error.message : JSON.stringify(error);
+  let stack = error instanceof Error ? error.stack : null;
+  let lightgrey = "rgba(200,200,200, 0.5)";
+  let preStyles = {
+    padding: "0.5rem",
+    backgroundColor: lightgrey
+  };
+  let devInfo = null;
+  return /* @__PURE__ */ reactExports.createElement(reactExports.Fragment, null, /* @__PURE__ */ reactExports.createElement("h2", null, "Unexpected Application Error!"), /* @__PURE__ */ reactExports.createElement("h3", {
+    style: {
+      fontStyle: "italic"
+    }
+  }, message), stack ? /* @__PURE__ */ reactExports.createElement("pre", {
+    style: preStyles
+  }, stack) : null, devInfo);
+}
+const defaultErrorElement = /* @__PURE__ */ reactExports.createElement(DefaultErrorComponent, null);
+class RenderErrorBoundary extends reactExports.Component {
+  constructor(props) {
+    super(props);
+    this.state = {
+      location: props.location,
+      revalidation: props.revalidation,
+      error: props.error
+    };
+  }
+  static getDerivedStateFromError(error) {
+    return {
+      error
+    };
+  }
+  static getDerivedStateFromProps(props, state) {
+    if (state.location !== props.location || state.revalidation !== "idle" && props.revalidation === "idle") {
+      return {
+        error: props.error,
+        location: props.location,
+        revalidation: props.revalidation
+      };
+    }
+    return {
+      error: props.error !== void 0 ? props.error : state.error,
+      location: state.location,
+      revalidation: props.revalidation || state.revalidation
+    };
+  }
+  componentDidCatch(error, errorInfo) {
+    console.error("React Router caught the following error during render", error, errorInfo);
+  }
+  render() {
+    return this.state.error !== void 0 ? /* @__PURE__ */ reactExports.createElement(RouteContext.Provider, {
+      value: this.props.routeContext
+    }, /* @__PURE__ */ reactExports.createElement(RouteErrorContext.Provider, {
+      value: this.state.error,
+      children: this.props.component
+    })) : this.props.children;
+  }
+}
+function RenderedRoute(_ref) {
+  let {
+    routeContext,
+    match,
+    children
+  } = _ref;
+  let dataRouterContext = reactExports.useContext(DataRouterContext);
+  if (dataRouterContext && dataRouterContext.static && dataRouterContext.staticContext && (match.route.errorElement || match.route.ErrorBoundary)) {
+    dataRouterContext.staticContext._deepestRenderedBoundaryId = match.route.id;
+  }
+  return /* @__PURE__ */ reactExports.createElement(RouteContext.Provider, {
+    value: routeContext
+  }, children);
+}
+function _renderMatches(matches, parentMatches, dataRouterState, future) {
+  var _dataRouterState;
+  if (parentMatches === void 0) {
+    parentMatches = [];
+  }
+  if (dataRouterState === void 0) {
+    dataRouterState = null;
+  }
+  if (future === void 0) {
+    future = null;
+  }
+  if (matches == null) {
+    var _future;
+    if (!dataRouterState) {
+      return null;
+    }
+    if (dataRouterState.errors) {
+      matches = dataRouterState.matches;
+    } else if ((_future = future) != null && _future.v7_partialHydration && parentMatches.length === 0 && !dataRouterState.initialized && dataRouterState.matches.length > 0) {
+      matches = dataRouterState.matches;
+    } else {
+      return null;
+    }
+  }
+  let renderedMatches = matches;
+  let errors = (_dataRouterState = dataRouterState) == null ? void 0 : _dataRouterState.errors;
+  if (errors != null) {
+    let errorIndex = renderedMatches.findIndex((m2) => m2.route.id && (errors == null ? void 0 : errors[m2.route.id]) !== void 0);
+    !(errorIndex >= 0) ? invariant(false) : void 0;
+    renderedMatches = renderedMatches.slice(0, Math.min(renderedMatches.length, errorIndex + 1));
+  }
+  let renderFallback = false;
+  let fallbackIndex = -1;
+  if (dataRouterState && future && future.v7_partialHydration) {
+    for (let i2 = 0; i2 < renderedMatches.length; i2++) {
+      let match = renderedMatches[i2];
+      if (match.route.HydrateFallback || match.route.hydrateFallbackElement) {
+        fallbackIndex = i2;
+      }
+      if (match.route.id) {
+        let {
+          loaderData,
+          errors: errors2
+        } = dataRouterState;
+        let needsToRunLoader = match.route.loader && loaderData[match.route.id] === void 0 && (!errors2 || errors2[match.route.id] === void 0);
+        if (match.route.lazy || needsToRunLoader) {
+          renderFallback = true;
+          if (fallbackIndex >= 0) {
+            renderedMatches = renderedMatches.slice(0, fallbackIndex + 1);
+          } else {
+            renderedMatches = [renderedMatches[0]];
+          }
+          break;
+        }
+      }
+    }
+  }
+  return renderedMatches.reduceRight((outlet, match, index) => {
+    let error;
+    let shouldRenderHydrateFallback = false;
+    let errorElement = null;
+    let hydrateFallbackElement = null;
+    if (dataRouterState) {
+      error = errors && match.route.id ? errors[match.route.id] : void 0;
+      errorElement = match.route.errorElement || defaultErrorElement;
+      if (renderFallback) {
+        if (fallbackIndex < 0 && index === 0) {
+          warningOnce("route-fallback");
+          shouldRenderHydrateFallback = true;
+          hydrateFallbackElement = null;
+        } else if (fallbackIndex === index) {
+          shouldRenderHydrateFallback = true;
+          hydrateFallbackElement = match.route.hydrateFallbackElement || null;
+        }
+      }
+    }
+    let matches2 = parentMatches.concat(renderedMatches.slice(0, index + 1));
+    let getChildren = () => {
+      let children;
+      if (error) {
+        children = errorElement;
+      } else if (shouldRenderHydrateFallback) {
+        children = hydrateFallbackElement;
+      } else if (match.route.Component) {
+        children = /* @__PURE__ */ reactExports.createElement(match.route.Component, null);
+      } else if (match.route.element) {
+        children = match.route.element;
+      } else {
+        children = outlet;
+      }
+      return /* @__PURE__ */ reactExports.createElement(RenderedRoute, {
+        match,
+        routeContext: {
+          outlet,
+          matches: matches2,
+          isDataRoute: dataRouterState != null
+        },
+        children
+      });
+    };
+    return dataRouterState && (match.route.ErrorBoundary || match.route.errorElement || index === 0) ? /* @__PURE__ */ reactExports.createElement(RenderErrorBoundary, {
+      location: dataRouterState.location,
+      revalidation: dataRouterState.revalidation,
+      component: errorElement,
+      error,
+      children: getChildren(),
+      routeContext: {
+        outlet: null,
+        matches: matches2,
+        isDataRoute: true
+      }
+    }) : getChildren();
+  }, null);
+}
+var DataRouterHook$1 = /* @__PURE__ */ (function(DataRouterHook2) {
+  DataRouterHook2["UseBlocker"] = "useBlocker";
+  DataRouterHook2["UseRevalidator"] = "useRevalidator";
+  DataRouterHook2["UseNavigateStable"] = "useNavigate";
+  return DataRouterHook2;
+})(DataRouterHook$1 || {});
+var DataRouterStateHook$1 = /* @__PURE__ */ (function(DataRouterStateHook2) {
+  DataRouterStateHook2["UseBlocker"] = "useBlocker";
+  DataRouterStateHook2["UseLoaderData"] = "useLoaderData";
+  DataRouterStateHook2["UseActionData"] = "useActionData";
+  DataRouterStateHook2["UseRouteError"] = "useRouteError";
+  DataRouterStateHook2["UseNavigation"] = "useNavigation";
+  DataRouterStateHook2["UseRouteLoaderData"] = "useRouteLoaderData";
+  DataRouterStateHook2["UseMatches"] = "useMatches";
+  DataRouterStateHook2["UseRevalidator"] = "useRevalidator";
+  DataRouterStateHook2["UseNavigateStable"] = "useNavigate";
+  DataRouterStateHook2["UseRouteId"] = "useRouteId";
+  return DataRouterStateHook2;
+})(DataRouterStateHook$1 || {});
+function useDataRouterContext$1(hookName) {
+  let ctx = reactExports.useContext(DataRouterContext);
+  !ctx ? invariant(false) : void 0;
+  return ctx;
+}
+function useDataRouterState(hookName) {
+  let state = reactExports.useContext(DataRouterStateContext);
+  !state ? invariant(false) : void 0;
+  return state;
+}
+function useRouteContext(hookName) {
+  let route = reactExports.useContext(RouteContext);
+  !route ? invariant(false) : void 0;
+  return route;
+}
+function useCurrentRouteId(hookName) {
+  let route = useRouteContext();
+  let thisRoute = route.matches[route.matches.length - 1];
+  !thisRoute.route.id ? invariant(false) : void 0;
+  return thisRoute.route.id;
+}
+function useRouteError() {
+  var _state$errors;
+  let error = reactExports.useContext(RouteErrorContext);
+  let state = useDataRouterState();
+  let routeId = useCurrentRouteId();
+  if (error !== void 0) {
+    return error;
+  }
+  return (_state$errors = state.errors) == null ? void 0 : _state$errors[routeId];
+}
+function useNavigateStable() {
+  let {
+    router
+  } = useDataRouterContext$1(DataRouterHook$1.UseNavigateStable);
+  let id = useCurrentRouteId(DataRouterStateHook$1.UseNavigateStable);
+  let activeRef = reactExports.useRef(false);
+  useIsomorphicLayoutEffect(() => {
+    activeRef.current = true;
+  });
+  let navigate = reactExports.useCallback(function(to, options) {
+    if (options === void 0) {
+      options = {};
+    }
+    if (!activeRef.current) return;
+    if (typeof to === "number") {
+      router.navigate(to);
+    } else {
+      router.navigate(to, _extends$1({
+        fromRouteId: id
+      }, options));
+    }
+  }, [router, id]);
+  return navigate;
+}
+const alreadyWarned$1 = {};
+function warningOnce(key, cond, message) {
+  if (!alreadyWarned$1[key]) {
+    alreadyWarned$1[key] = true;
+  }
+}
+function logV6DeprecationWarnings(renderFuture, routerFuture) {
+  if ((renderFuture == null ? void 0 : renderFuture.v7_startTransition) === void 0) ;
+  if ((renderFuture == null ? void 0 : renderFuture.v7_relativeSplatPath) === void 0 && true) ;
+}
+function Navigate(_ref4) {
+  let {
+    to,
+    replace: replace2,
+    state,
+    relative
+  } = _ref4;
+  !useInRouterContext() ? invariant(false) : void 0;
+  let {
+    future,
+    static: isStatic
+  } = reactExports.useContext(NavigationContext);
+  let {
+    matches
+  } = reactExports.useContext(RouteContext);
+  let {
+    pathname: locationPathname
+  } = useLocation();
+  let navigate = useNavigate();
+  let path = resolveTo(to, getResolveToMatches(matches, future.v7_relativeSplatPath), locationPathname, relative === "path");
+  let jsonPath = JSON.stringify(path);
+  reactExports.useEffect(() => navigate(JSON.parse(jsonPath), {
+    replace: replace2,
+    state,
+    relative
+  }), [navigate, jsonPath, relative, replace2, state]);
+  return null;
+}
+function Outlet(props) {
+  return useOutlet(props.context);
+}
+function Route(_props) {
+  invariant(false);
+}
+function Router(_ref5) {
+  let {
+    basename: basenameProp = "/",
+    children = null,
+    location: locationProp,
+    navigationType = Action.Pop,
+    navigator: navigator2,
+    static: staticProp = false,
+    future
+  } = _ref5;
+  !!useInRouterContext() ? invariant(false) : void 0;
+  let basename = basenameProp.replace(/^\/*/, "/");
+  let navigationContext = reactExports.useMemo(() => ({
+    basename,
+    navigator: navigator2,
+    static: staticProp,
+    future: _extends$1({
+      v7_relativeSplatPath: false
+    }, future)
+  }), [basename, future, navigator2, staticProp]);
+  if (typeof locationProp === "string") {
+    locationProp = parsePath(locationProp);
+  }
+  let {
+    pathname = "/",
+    search = "",
+    hash = "",
+    state = null,
+    key = "default"
+  } = locationProp;
+  let locationContext = reactExports.useMemo(() => {
+    let trailingPathname = stripBasename(pathname, basename);
+    if (trailingPathname == null) {
+      return null;
+    }
+    return {
+      location: {
+        pathname: trailingPathname,
+        search,
+        hash,
+        state,
+        key
+      },
+      navigationType
+    };
+  }, [basename, pathname, search, hash, state, key, navigationType]);
+  if (locationContext == null) {
+    return null;
+  }
+  return /* @__PURE__ */ reactExports.createElement(NavigationContext.Provider, {
+    value: navigationContext
+  }, /* @__PURE__ */ reactExports.createElement(LocationContext.Provider, {
+    children,
+    value: locationContext
+  }));
+}
+function Routes(_ref6) {
+  let {
+    children,
+    location
+  } = _ref6;
+  return useRoutes(createRoutesFromChildren(children), location);
+}
+new Promise(() => {
+});
+function createRoutesFromChildren(children, parentPath) {
+  if (parentPath === void 0) {
+    parentPath = [];
+  }
+  let routes = [];
+  reactExports.Children.forEach(children, (element, index) => {
+    if (!/* @__PURE__ */ reactExports.isValidElement(element)) {
+      return;
+    }
+    let treePath = [...parentPath, index];
+    if (element.type === reactExports.Fragment) {
+      routes.push.apply(routes, createRoutesFromChildren(element.props.children, treePath));
+      return;
+    }
+    !(element.type === Route) ? invariant(false) : void 0;
+    !(!element.props.index || !element.props.children) ? invariant(false) : void 0;
+    let route = {
+      id: element.props.id || treePath.join("-"),
+      caseSensitive: element.props.caseSensitive,
+      element: element.props.element,
+      Component: element.props.Component,
+      index: element.props.index,
+      path: element.props.path,
+      loader: element.props.loader,
+      action: element.props.action,
+      errorElement: element.props.errorElement,
+      ErrorBoundary: element.props.ErrorBoundary,
+      hasErrorBoundary: element.props.ErrorBoundary != null || element.props.errorElement != null,
+      shouldRevalidate: element.props.shouldRevalidate,
+      handle: element.props.handle,
+      lazy: element.props.lazy
+    };
+    if (element.props.children) {
+      route.children = createRoutesFromChildren(element.props.children, treePath);
+    }
+    routes.push(route);
+  });
+  return routes;
+}
+function _extends() {
+  return _extends = Object.assign ? Object.assign.bind() : function(n2) {
+    for (var e2 = 1; e2 < arguments.length; e2++) {
+      var t2 = arguments[e2];
+      for (var r in t2) ({}).hasOwnProperty.call(t2, r) && (n2[r] = t2[r]);
+    }
+    return n2;
+  }, _extends.apply(null, arguments);
+}
+function _objectWithoutPropertiesLoose(r, e2) {
+  if (null == r) return {};
+  var t2 = {};
+  for (var n2 in r) if ({}.hasOwnProperty.call(r, n2)) {
+    if (-1 !== e2.indexOf(n2)) continue;
+    t2[n2] = r[n2];
+  }
+  return t2;
+}
+function isModifiedEvent(event) {
+  return !!(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey);
+}
+function shouldProcessLinkClick(event, target) {
+  return event.button === 0 && // Ignore everything but left clicks
+  (!target || target === "_self") && // Let browser handle "target=_blank" etc.
+  !isModifiedEvent(event);
+}
+function createSearchParams(init) {
+  if (init === void 0) {
+    init = "";
+  }
+  return new URLSearchParams(typeof init === "string" || Array.isArray(init) || init instanceof URLSearchParams ? init : Object.keys(init).reduce((memo, key) => {
+    let value = init[key];
+    return memo.concat(Array.isArray(value) ? value.map((v2) => [key, v2]) : [[key, value]]);
+  }, []));
+}
+function getSearchParamsForLocation(locationSearch, defaultSearchParams) {
+  let searchParams = createSearchParams(locationSearch);
+  if (defaultSearchParams) {
+    defaultSearchParams.forEach((_2, key) => {
+      if (!searchParams.has(key)) {
+        defaultSearchParams.getAll(key).forEach((value) => {
+          searchParams.append(key, value);
+        });
+      }
+    });
+  }
+  return searchParams;
+}
+const _excluded = ["onClick", "relative", "reloadDocument", "replace", "state", "target", "to", "preventScrollReset", "viewTransition"], _excluded2 = ["aria-current", "caseSensitive", "className", "end", "style", "to", "viewTransition", "children"];
+const REACT_ROUTER_VERSION = "6";
+try {
+  window.__reactRouterVersion = REACT_ROUTER_VERSION;
+} catch (e2) {
+}
+const ViewTransitionContext = /* @__PURE__ */ reactExports.createContext({
+  isTransitioning: false
+});
+const START_TRANSITION = "startTransition";
+const startTransitionImpl = React$1[START_TRANSITION];
+function BrowserRouter(_ref4) {
+  let {
+    basename,
+    children,
+    future,
+    window: window2
+  } = _ref4;
+  let historyRef = reactExports.useRef();
+  if (historyRef.current == null) {
+    historyRef.current = createBrowserHistory({
+      window: window2,
+      v5Compat: true
+    });
+  }
+  let history = historyRef.current;
+  let [state, setStateImpl] = reactExports.useState({
+    action: history.action,
+    location: history.location
+  });
+  let {
+    v7_startTransition
+  } = future || {};
+  let setState = reactExports.useCallback((newState) => {
+    v7_startTransition && startTransitionImpl ? startTransitionImpl(() => setStateImpl(newState)) : setStateImpl(newState);
+  }, [setStateImpl, v7_startTransition]);
+  reactExports.useLayoutEffect(() => history.listen(setState), [history, setState]);
+  reactExports.useEffect(() => logV6DeprecationWarnings(future), [future]);
+  return /* @__PURE__ */ reactExports.createElement(Router, {
+    basename,
+    children,
+    location: state.location,
+    navigationType: state.action,
+    navigator: history,
+    future
+  });
+}
+const isBrowser = typeof window !== "undefined" && typeof window.document !== "undefined" && typeof window.document.createElement !== "undefined";
+const ABSOLUTE_URL_REGEX = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+const Link = /* @__PURE__ */ reactExports.forwardRef(function LinkWithRef(_ref7, ref) {
+  let {
+    onClick,
+    relative,
+    reloadDocument,
+    replace: replace2,
+    state,
+    target,
+    to,
+    preventScrollReset,
+    viewTransition
+  } = _ref7, rest = _objectWithoutPropertiesLoose(_ref7, _excluded);
+  let {
+    basename
+  } = reactExports.useContext(NavigationContext);
+  let absoluteHref;
+  let isExternal = false;
+  if (typeof to === "string" && ABSOLUTE_URL_REGEX.test(to)) {
+    absoluteHref = to;
+    if (isBrowser) {
+      try {
+        let currentUrl = new URL(window.location.href);
+        let targetUrl = to.startsWith("//") ? new URL(currentUrl.protocol + to) : new URL(to);
+        let path = stripBasename(targetUrl.pathname, basename);
+        if (targetUrl.origin === currentUrl.origin && path != null) {
+          to = path + targetUrl.search + targetUrl.hash;
+        } else {
+          isExternal = true;
+        }
+      } catch (e2) {
+      }
+    }
+  }
+  let href = useHref(to, {
+    relative
+  });
+  let internalOnClick = useLinkClickHandler(to, {
+    replace: replace2,
+    state,
+    target,
+    preventScrollReset,
+    relative,
+    viewTransition
+  });
+  function handleClick(event) {
+    if (onClick) onClick(event);
+    if (!event.defaultPrevented) {
+      internalOnClick(event);
+    }
+  }
+  return (
+    // eslint-disable-next-line jsx-a11y/anchor-has-content
+    /* @__PURE__ */ reactExports.createElement("a", _extends({}, rest, {
+      href: absoluteHref || href,
+      onClick: isExternal || reloadDocument ? onClick : handleClick,
+      ref,
+      target
+    }))
+  );
+});
+const NavLink = /* @__PURE__ */ reactExports.forwardRef(function NavLinkWithRef(_ref8, ref) {
+  let {
+    "aria-current": ariaCurrentProp = "page",
+    caseSensitive = false,
+    className: classNameProp = "",
+    end = false,
+    style: styleProp,
+    to,
+    viewTransition,
+    children
+  } = _ref8, rest = _objectWithoutPropertiesLoose(_ref8, _excluded2);
+  let path = useResolvedPath(to, {
+    relative: rest.relative
+  });
+  let location = useLocation();
+  let routerState = reactExports.useContext(DataRouterStateContext);
+  let {
+    navigator: navigator2,
+    basename
+  } = reactExports.useContext(NavigationContext);
+  let isTransitioning = routerState != null && // Conditional usage is OK here because the usage of a data router is static
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  useViewTransitionState(path) && viewTransition === true;
+  let toPathname = navigator2.encodeLocation ? navigator2.encodeLocation(path).pathname : path.pathname;
+  let locationPathname = location.pathname;
+  let nextLocationPathname = routerState && routerState.navigation && routerState.navigation.location ? routerState.navigation.location.pathname : null;
+  if (!caseSensitive) {
+    locationPathname = locationPathname.toLowerCase();
+    nextLocationPathname = nextLocationPathname ? nextLocationPathname.toLowerCase() : null;
+    toPathname = toPathname.toLowerCase();
+  }
+  if (nextLocationPathname && basename) {
+    nextLocationPathname = stripBasename(nextLocationPathname, basename) || nextLocationPathname;
+  }
+  const endSlashPosition = toPathname !== "/" && toPathname.endsWith("/") ? toPathname.length - 1 : toPathname.length;
+  let isActive = locationPathname === toPathname || !end && locationPathname.startsWith(toPathname) && locationPathname.charAt(endSlashPosition) === "/";
+  let isPending = nextLocationPathname != null && (nextLocationPathname === toPathname || !end && nextLocationPathname.startsWith(toPathname) && nextLocationPathname.charAt(toPathname.length) === "/");
+  let renderProps = {
+    isActive,
+    isPending,
+    isTransitioning
+  };
+  let ariaCurrent = isActive ? ariaCurrentProp : void 0;
+  let className;
+  if (typeof classNameProp === "function") {
+    className = classNameProp(renderProps);
+  } else {
+    className = [classNameProp, isActive ? "active" : null, isPending ? "pending" : null, isTransitioning ? "transitioning" : null].filter(Boolean).join(" ");
+  }
+  let style = typeof styleProp === "function" ? styleProp(renderProps) : styleProp;
+  return /* @__PURE__ */ reactExports.createElement(Link, _extends({}, rest, {
+    "aria-current": ariaCurrent,
+    className,
+    ref,
+    style,
+    to,
+    viewTransition
+  }), typeof children === "function" ? children(renderProps) : children);
+});
+var DataRouterHook;
+(function(DataRouterHook2) {
+  DataRouterHook2["UseScrollRestoration"] = "useScrollRestoration";
+  DataRouterHook2["UseSubmit"] = "useSubmit";
+  DataRouterHook2["UseSubmitFetcher"] = "useSubmitFetcher";
+  DataRouterHook2["UseFetcher"] = "useFetcher";
+  DataRouterHook2["useViewTransitionState"] = "useViewTransitionState";
+})(DataRouterHook || (DataRouterHook = {}));
+var DataRouterStateHook;
+(function(DataRouterStateHook2) {
+  DataRouterStateHook2["UseFetcher"] = "useFetcher";
+  DataRouterStateHook2["UseFetchers"] = "useFetchers";
+  DataRouterStateHook2["UseScrollRestoration"] = "useScrollRestoration";
+})(DataRouterStateHook || (DataRouterStateHook = {}));
+function useDataRouterContext(hookName) {
+  let ctx = reactExports.useContext(DataRouterContext);
+  !ctx ? invariant(false) : void 0;
+  return ctx;
+}
+function useLinkClickHandler(to, _temp) {
+  let {
+    target,
+    replace: replaceProp,
+    state,
+    preventScrollReset,
+    relative,
+    viewTransition
+  } = _temp === void 0 ? {} : _temp;
+  let navigate = useNavigate();
+  let location = useLocation();
+  let path = useResolvedPath(to, {
+    relative
+  });
+  return reactExports.useCallback((event) => {
+    if (shouldProcessLinkClick(event, target)) {
+      event.preventDefault();
+      let replace2 = replaceProp !== void 0 ? replaceProp : createPath(location) === createPath(path);
+      navigate(to, {
+        replace: replace2,
+        state,
+        preventScrollReset,
+        relative,
+        viewTransition
+      });
+    }
+  }, [location, navigate, path, replaceProp, state, target, to, preventScrollReset, relative, viewTransition]);
+}
+function useSearchParams(defaultInit) {
+  let defaultSearchParamsRef = reactExports.useRef(createSearchParams(defaultInit));
+  let hasSetSearchParamsRef = reactExports.useRef(false);
+  let location = useLocation();
+  let searchParams = reactExports.useMemo(() => (
+    // Only merge in the defaults if we haven't yet called setSearchParams.
+    // Once we call that we want those to take precedence, otherwise you can't
+    // remove a param with setSearchParams({}) if it has an initial value
+    getSearchParamsForLocation(location.search, hasSetSearchParamsRef.current ? null : defaultSearchParamsRef.current)
+  ), [location.search]);
+  let navigate = useNavigate();
+  let setSearchParams = reactExports.useCallback((nextInit, navigateOptions) => {
+    const newSearchParams = createSearchParams(typeof nextInit === "function" ? nextInit(searchParams) : nextInit);
+    hasSetSearchParamsRef.current = true;
+    navigate("?" + newSearchParams, navigateOptions);
+  }, [navigate, searchParams]);
+  return [searchParams, setSearchParams];
+}
+function useViewTransitionState(to, opts) {
+  if (opts === void 0) {
+    opts = {};
+  }
+  let vtContext = reactExports.useContext(ViewTransitionContext);
+  !(vtContext != null) ? invariant(false) : void 0;
+  let {
+    basename
+  } = useDataRouterContext(DataRouterHook.useViewTransitionState);
+  let path = useResolvedPath(to, {
+    relative: opts.relative
+  });
+  if (!vtContext.isTransitioning) {
+    return false;
+  }
+  let currentPath = stripBasename(vtContext.currentLocation.pathname, basename) || vtContext.currentLocation.pathname;
+  let nextPath = stripBasename(vtContext.nextLocation.pathname, basename) || vtContext.nextLocation.pathname;
+  return matchPath(path.pathname, nextPath) != null || matchPath(path.pathname, currentPath) != null;
+}
+async function secureRequest(path, method = "GET", body, signal) {
+  const multipart = body instanceof FormData;
+  const response = await fetch(`${API_URL}${path}`, { method, signal, headers: { Accept: "application/json", ...!multipart ? { "Content-Type": "application/json" } : {}, Authorization: `Bearer ${getToken$1()}` }, body: body === void 0 ? void 0 : multipart ? body : JSON.stringify(body) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (data.code === "PASSWORD_CHANGE_REQUIRED") window.location.assign("/change-temporary-password");
+    throw new Error(Object.values(data.errors ?? {}).flat().join(" ") || data.message || `Request failed (${response.status})`);
+  }
+  return data;
+}
+let e = { data: "" }, t = (t2) => {
+  if ("object" == typeof window) {
+    let e2 = (t2 ? t2.querySelector("#_goober") : window._goober) || Object.assign(document.createElement("style"), { innerHTML: " ", id: "_goober" });
+    return e2.nonce = window.__nonce__, e2.parentNode || (t2 || document.head).appendChild(e2), e2.firstChild;
+  }
+  return t2 || e;
+}, a = /(?:([\u0080-\uFFFF\w-%@]+) *:? *([^{;]+?);|([^;}{]*?) *{)|(}\s*)/g, l = /\/\*[^]*?\*\/|  +/g, n$1 = /\n+/g, o = (e2, t2) => {
+  let r = "", a2 = "", l2 = "";
+  for (let n2 in e2) {
+    let c2 = e2[n2];
+    "@" == n2[0] ? "i" == n2[1] ? r = n2 + " " + c2 + ";" : a2 += "f" == n2[1] ? o(c2, n2) : n2 + "{" + o(c2, "k" == n2[1] ? "" : t2) + "}" : "object" == typeof c2 ? a2 += o(c2, t2 ? t2.replace(/([^,])+/g, (e3) => n2.replace(/([^,]*:\S+\([^)]*\))|([^,])+/g, (t3) => /&/.test(t3) ? t3.replace(/&/g, e3) : e3 ? e3 + " " + t3 : t3)) : n2) : null != c2 && (n2 = "-" == n2[1] ? n2 : n2.replace(/[A-Z]/g, "-$&").toLowerCase(), l2 += o.p ? o.p(n2, c2) : n2 + ":" + c2 + ";");
+  }
+  return r + (t2 && l2 ? t2 + "{" + l2 + "}" : l2) + a2;
+}, c = {}, i = (e2) => {
+  if ("object" == typeof e2) {
+    let t2 = "";
+    for (let r in e2) t2 += r + i(e2[r]);
+    return t2;
+  }
+  return e2;
+}, s = (e2, t2, r, s2, p2) => {
+  let u2 = i(e2), d2 = c[u2] || (c[u2] = ((e3) => {
+    let t3 = 0, r2 = 11;
+    for (; t3 < e3.length; ) r2 = 101 * r2 + e3.charCodeAt(t3++) >>> 0;
+    return "go" + r2;
+  })(u2));
+  if (!c[d2]) {
+    let t3 = u2 !== e2 ? e2 : ((e3) => {
+      let t4, r2, o2 = [{}];
+      for (; t4 = a.exec(e3.replace(l, "")); ) t4[4] ? o2.shift() : t4[3] ? (r2 = t4[3].replace(n$1, " ").trim(), o2.unshift(o2[0][r2] = o2[0][r2] || {})) : o2[0][t4[1]] = t4[2].replace(n$1, " ").trim();
+      return o2[0];
+    })(e2);
+    c[d2] = o(p2 ? { ["@keyframes " + d2]: t3 } : t3, r ? "" : "." + d2);
+  }
+  let f2 = r && c.g;
+  return r && (c.g = c[d2]), ((e3, t3, r2, a2) => {
+    a2 ? t3.data = t3.data.replace(a2, e3) : -1 === t3.data.indexOf(e3) && (t3.data = r2 ? e3 + t3.data : t3.data + e3);
+  })(c[d2], t2, s2, f2), d2;
+}, p = (e2, t2, r) => e2.reduce((e3, a2, l2) => {
+  let n2 = t2[l2];
+  if (n2 && n2.call) {
+    let e4 = n2(r), t3 = e4 && e4.props && e4.props.className || /^go/.test(e4) && e4;
+    n2 = t3 ? "." + t3 : e4 && "object" == typeof e4 ? e4.props ? "" : o(e4, "") : false === e4 ? "" : e4;
+  }
+  return e3 + a2 + (null == n2 ? "" : n2);
+}, "");
+function u(e2) {
+  let r = this || {}, a2 = e2.call ? e2(r.p) : e2;
+  return s(a2.unshift ? a2.raw ? p(a2, [].slice.call(arguments, 1), r.p) : a2.reduce((e3, t2) => Object.assign(e3, t2 && t2.call ? t2(r.p) : t2), {}) : a2, t(r.target), r.g, r.o, r.k);
+}
+let d, f$2, g;
+u.bind({ g: 1 });
+let h$1 = u.bind({ k: 1 });
+function m(e2, t2, r, a2) {
+  o.p = t2, d = e2, f$2 = r, g = a2;
+}
+function w$1(e2, t2) {
+  let r = this || {};
+  return function() {
+    let a2 = arguments;
+    function l2(n2, o2) {
+      let c2 = Object.assign({}, n2), i2 = c2.className || l2.className;
+      r.p = Object.assign({ theme: f$2 && f$2() }, c2), r.o = /go\d/.test(i2), c2.className = u.apply(r, a2) + (i2 ? " " + i2 : "");
+      let s2 = e2;
+      return e2[0] && (s2 = c2.as || e2, delete c2.as), g && s2[0] && g(c2), d(s2, c2);
+    }
+    return l2;
+  };
+}
+var Z$1 = (e2) => typeof e2 == "function", h = (e2, t2) => Z$1(e2) ? e2(t2) : e2;
+var W$1 = /* @__PURE__ */ (() => {
+  let e2 = 0;
+  return () => (++e2).toString();
+})(), E = /* @__PURE__ */ (() => {
+  let e2;
+  return () => {
+    if (e2 === void 0 && typeof window < "u") {
+      let t2 = matchMedia("(prefers-reduced-motion: reduce)");
+      e2 = !t2 || t2.matches;
+    }
+    return e2;
+  };
+})();
+var re = 20, k = "default";
+var H$1 = (e2, t2) => {
+  let { toastLimit: o2 } = e2.settings;
+  switch (t2.type) {
+    case 0:
+      return { ...e2, toasts: [t2.toast, ...e2.toasts].slice(0, o2) };
+    case 1:
+      return { ...e2, toasts: e2.toasts.map((r) => r.id === t2.toast.id ? { ...r, ...t2.toast } : r) };
+    case 2:
+      let { toast: s2 } = t2;
+      return H$1(e2, { type: e2.toasts.find((r) => r.id === s2.id) ? 1 : 0, toast: s2 });
+    case 3:
+      let { toastId: a2 } = t2;
+      return { ...e2, toasts: e2.toasts.map((r) => r.id === a2 || a2 === void 0 ? { ...r, dismissed: true, visible: false } : r) };
+    case 4:
+      return t2.toastId === void 0 ? { ...e2, toasts: [] } : { ...e2, toasts: e2.toasts.filter((r) => r.id !== t2.toastId) };
+    case 5:
+      return { ...e2, pausedAt: t2.time };
+    case 6:
+      let i2 = t2.time - (e2.pausedAt || 0);
+      return { ...e2, pausedAt: void 0, toasts: e2.toasts.map((r) => ({ ...r, pauseDuration: r.pauseDuration + i2 })) };
+  }
+}, v = [], j$1 = { toasts: [], pausedAt: void 0, settings: { toastLimit: re } }, f$1 = {}, Y = (e2, t2 = k) => {
+  f$1[t2] = H$1(f$1[t2] || j$1, e2), v.forEach(([o2, s2]) => {
+    o2 === t2 && s2(f$1[t2]);
+  });
+}, _ = (e2) => Object.keys(f$1).forEach((t2) => Y(e2, t2)), Q$1 = (e2) => Object.keys(f$1).find((t2) => f$1[t2].toasts.some((o2) => o2.id === e2)), S = (e2 = k) => (t2) => {
+  Y(t2, e2);
+}, se = { blank: 4e3, error: 4e3, success: 2e3, loading: 1 / 0, custom: 4e3 }, V$1 = (e2 = {}, t2 = k) => {
+  let [o2, s2] = reactExports.useState(f$1[t2] || j$1), a2 = reactExports.useRef(f$1[t2]);
+  reactExports.useEffect(() => (a2.current !== f$1[t2] && s2(f$1[t2]), v.push([t2, s2]), () => {
+    let r = v.findIndex(([l2]) => l2 === t2);
+    r > -1 && v.splice(r, 1);
+  }), [t2]);
+  let i2 = o2.toasts.map((r) => {
+    var l2, g2, T;
+    return { ...e2, ...e2[r.type], ...r, removeDelay: r.removeDelay || ((l2 = e2[r.type]) == null ? void 0 : l2.removeDelay) || (e2 == null ? void 0 : e2.removeDelay), duration: r.duration || ((g2 = e2[r.type]) == null ? void 0 : g2.duration) || (e2 == null ? void 0 : e2.duration) || se[r.type], style: { ...e2.style, ...(T = e2[r.type]) == null ? void 0 : T.style, ...r.style } };
+  });
+  return { ...o2, toasts: i2 };
+};
+var ie = (e2, t2 = "blank", o2) => ({ createdAt: Date.now(), visible: true, dismissed: false, type: t2, ariaProps: { role: "status", "aria-live": "polite" }, message: e2, pauseDuration: 0, ...o2, id: (o2 == null ? void 0 : o2.id) || W$1() }), P$1 = (e2) => (t2, o2) => {
+  let s2 = ie(t2, e2, o2);
+  return S(s2.toasterId || Q$1(s2.id))({ type: 2, toast: s2 }), s2.id;
+}, n = (e2, t2) => P$1("blank")(e2, t2);
+n.error = P$1("error");
+n.success = P$1("success");
+n.loading = P$1("loading");
+n.custom = P$1("custom");
+n.dismiss = (e2, t2) => {
+  let o2 = { type: 3, toastId: e2 };
+  t2 ? S(t2)(o2) : _(o2);
+};
+n.dismissAll = (e2) => n.dismiss(void 0, e2);
+n.remove = (e2, t2) => {
+  let o2 = { type: 4, toastId: e2 };
+  t2 ? S(t2)(o2) : _(o2);
+};
+n.removeAll = (e2) => n.remove(void 0, e2);
+n.promise = (e2, t2, o2) => {
+  let s2 = n.loading(t2.loading, { ...o2, ...o2 == null ? void 0 : o2.loading });
+  return typeof e2 == "function" && (e2 = e2()), e2.then((a2) => {
+    let i2 = t2.success ? h(t2.success, a2) : void 0;
+    return i2 ? n.success(i2, { id: s2, ...o2, ...o2 == null ? void 0 : o2.success }) : n.dismiss(s2), a2;
+  }).catch((a2) => {
+    let i2 = t2.error ? h(t2.error, a2) : void 0;
+    i2 ? n.error(i2, { id: s2, ...o2, ...o2 == null ? void 0 : o2.error }) : n.dismiss(s2);
+  }), e2;
+};
+var ce = 1e3, w = (e2, t2 = "default") => {
+  let { toasts: o2, pausedAt: s2 } = V$1(e2, t2), a2 = reactExports.useRef(/* @__PURE__ */ new Map()).current, i2 = reactExports.useCallback((c2, m2 = ce) => {
+    if (a2.has(c2)) return;
+    let p2 = setTimeout(() => {
+      a2.delete(c2), r({ type: 4, toastId: c2 });
+    }, m2);
+    a2.set(c2, p2);
+  }, []);
+  reactExports.useEffect(() => {
+    if (s2) return;
+    let c2 = Date.now(), m2 = o2.map((p2) => {
+      if (p2.duration === 1 / 0) return;
+      let R = (p2.duration || 0) + p2.pauseDuration - (c2 - p2.createdAt);
+      if (R < 0) {
+        p2.visible && n.dismiss(p2.id);
+        return;
+      }
+      return setTimeout(() => n.dismiss(p2.id, t2), R);
+    });
+    return () => {
+      m2.forEach((p2) => p2 && clearTimeout(p2));
+    };
+  }, [o2, s2, t2]);
+  let r = reactExports.useCallback(S(t2), [t2]), l2 = reactExports.useCallback(() => {
+    r({ type: 5, time: Date.now() });
+  }, [r]), g2 = reactExports.useCallback((c2, m2) => {
+    r({ type: 1, toast: { id: c2, height: m2 } });
+  }, [r]), T = reactExports.useCallback(() => {
+    s2 && r({ type: 6, time: Date.now() });
+  }, [s2, r]), d2 = reactExports.useCallback((c2, m2) => {
+    let { reverseOrder: p2 = false, gutter: R = 8, defaultPosition: z2 } = m2 || {}, O2 = o2.filter((u2) => (u2.position || z2) === (c2.position || z2) && u2.height), K2 = O2.findIndex((u2) => u2.id === c2.id), B = O2.filter((u2, I) => I < K2 && u2.visible).length;
+    return O2.filter((u2) => u2.visible).slice(...p2 ? [B + 1] : [0, B]).reduce((u2, I) => u2 + (I.height || 0) + R, 0);
+  }, [o2]);
+  return reactExports.useEffect(() => {
+    o2.forEach((c2) => {
+      if (c2.dismissed) i2(c2.id, c2.removeDelay);
+      else {
+        let m2 = a2.get(c2.id);
+        m2 && (clearTimeout(m2), a2.delete(c2.id));
+      }
+    });
+  }, [o2, i2]), { toasts: o2, handlers: { updateHeight: g2, startPause: l2, endPause: T, calculateOffset: d2 } };
+};
+var de = h$1` from { transform: scale(0) rotate(45deg); opacity: 0; } to { transform: scale(1) rotate(45deg); opacity: 1; }`, me = h$1` from { transform: scale(0); opacity: 0; } to { transform: scale(1); opacity: 1; }`, le = h$1` from { transform: scale(0) rotate(90deg); opacity: 0; } to { transform: scale(1) rotate(90deg); opacity: 1; }`, C = w$1("div")` width: 20px; opacity: 0; height: 20px; border-radius: 10px; background: ${(e2) => e2.primary || "#ff4b4b"}; position: relative; transform: rotate(45deg); animation: ${de} 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; animation-delay: 100ms; &:after, &:before { content: ''; animation: ${me} 0.15s ease-out forwards; animation-delay: 150ms; position: absolute; border-radius: 3px; opacity: 0; background: ${(e2) => e2.secondary || "#fff"}; bottom: 9px; left: 4px; height: 2px; width: 12px; } &:before { animation: ${le} 0.15s ease-out forwards; animation-delay: 180ms; transform: rotate(90deg); } `;
+var Te = h$1` from { transform: rotate(0deg); } to { transform: rotate(360deg); } `, F = w$1("div")` width: 12px; height: 12px; box-sizing: border-box; border: 2px solid; border-radius: 100%; border-color: ${(e2) => e2.secondary || "#e0e0e0"}; border-right-color: ${(e2) => e2.primary || "#616161"}; animation: ${Te} 1s linear infinite; `;
+var ge = h$1` from { transform: scale(0) rotate(45deg); opacity: 0; } to { transform: scale(1) rotate(45deg); opacity: 1; }`, he = h$1` 0% { height: 0; width: 0; opacity: 0; } 40% { height: 0; width: 6px; opacity: 1; } 100% { opacity: 1; height: 10px; }`, L$2 = w$1("div")` width: 20px; opacity: 0; height: 20px; border-radius: 10px; background: ${(e2) => e2.primary || "#61d345"}; position: relative; transform: rotate(45deg); animation: ${ge} 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; animation-delay: 100ms; &:after { content: ''; box-sizing: border-box; animation: ${he} 0.2s ease-out forwards; opacity: 0; animation-delay: 200ms; position: absolute; border-right: 2px solid; border-bottom: 2px solid; border-color: ${(e2) => e2.secondary || "#fff"}; bottom: 6px; left: 6px; height: 10px; width: 6px; } `;
+var be = w$1("div")` position: absolute; `, Se = w$1("div")` position: relative; display: flex; justify-content: center; align-items: center; min-width: 20px; min-height: 20px; `, Ae = h$1` from { transform: scale(0.6); opacity: 0.4; } to { transform: scale(1); opacity: 1; }`, Pe = w$1("div")` position: relative; transform: scale(0.6); opacity: 0.4; min-width: 20px; animation: ${Ae} 0.3s 0.12s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; `, $$1 = ({ toast: e2 }) => {
+  let { icon: t2, type: o2, iconTheme: s2 } = e2;
+  return t2 !== void 0 ? typeof t2 == "string" ? reactExports.createElement(Pe, null, t2) : t2 : o2 === "blank" ? null : reactExports.createElement(Se, null, reactExports.createElement(F, { ...s2 }), o2 !== "loading" && reactExports.createElement(be, null, o2 === "error" ? reactExports.createElement(C, { ...s2 }) : reactExports.createElement(L$2, { ...s2 })));
+};
+var Re = (e2) => ` 0% {transform: translate3d(0,${e2 * -200}%,0) scale(.6); opacity:.5;} 100% {transform: translate3d(0,0,0) scale(1); opacity:1;} `, Ee = (e2) => ` 0% {transform: translate3d(0,0,-1px) scale(1); opacity:1;} 100% {transform: translate3d(0,${e2 * -150}%,-1px) scale(.6); opacity:0;} `, ve = "0%{opacity:0;} 100%{opacity:1;}", De = "0%{opacity:1;} 100%{opacity:0;}", Oe = w$1("div")` :where(&) { display: flex; align-items: center; background: #fff; color: #363636; line-height: 1.3; will-change: transform; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1), 0 3px 3px rgba(0, 0, 0, 0.05); max-width: 350px; pointer-events: auto; padding: 8px 10px; border-radius: 8px; } `, Ie = w$1("div")` display: flex; justify-content: center; margin: 4px 10px; color: inherit; flex: 1 1 auto; white-space: pre-line; `, ke = (e2, t2) => {
+  let s2 = e2.includes("top") ? 1 : -1, [a2, i2] = E() ? [ve, De] : [Re(s2), Ee(s2)];
+  return { animation: t2 ? `${h$1(a2)} 0.35s cubic-bezier(.21,1.02,.73,1) forwards` : `${h$1(i2)} 0.4s forwards cubic-bezier(.06,.71,.55,1)` };
+}, N = reactExports.memo(({ toast: e2, position: t2, style: o2, children: s2 }) => {
+  let a2 = e2.height ? ke(e2.position || t2 || "top-center", e2.visible) : { opacity: 0 }, i2 = reactExports.createElement($$1, { toast: e2 }), r = reactExports.createElement(Ie, { ...e2.ariaProps }, h(e2.message, e2));
+  return reactExports.createElement(Oe, { className: e2.className, style: { ...a2, ...o2, ...e2.style } }, typeof s2 == "function" ? s2({ icon: i2, message: r }) : reactExports.createElement(reactExports.Fragment, null, i2, r));
+});
+m(reactExports.createElement);
+var we = ({ id: e2, className: t2, style: o2, onHeightUpdate: s2, children: a2 }) => {
+  let i2 = reactExports.useCallback((r) => {
+    if (r) {
+      let l2 = () => {
+        let g2 = r.getBoundingClientRect().height;
+        s2(e2, g2);
+      };
+      l2(), new MutationObserver(l2).observe(r, { subtree: true, childList: true, characterData: true });
+    }
+  }, [e2, s2]);
+  return reactExports.createElement("div", { ref: i2, className: t2, style: o2 }, a2);
+}, Me = (e2, t2) => {
+  let o2 = e2.includes("top"), s2 = o2 ? { top: 0 } : { bottom: 0 }, a2 = e2.includes("center") ? { justifyContent: "center" } : e2.includes("right") ? { justifyContent: "flex-end" } : {};
+  return { left: 0, right: 0, display: "flex", position: "absolute", transition: E() ? void 0 : "all 230ms cubic-bezier(.21,1.02,.73,1)", transform: `translateY(${t2 * (o2 ? 1 : -1)}px)`, ...s2, ...a2 };
+}, Ce = u` z-index: 9999; > * { pointer-events: auto; } `, D = 16, Fe = ({ reverseOrder: e2, position: t2 = "top-center", toastOptions: o2, gutter: s2, children: a2, toasterId: i2, containerStyle: r, containerClassName: l2 }) => {
+  let { toasts: g2, handlers: T } = w(o2, i2);
+  return reactExports.createElement("div", { "data-rht-toaster": i2 || "", style: { position: "fixed", zIndex: 9999, top: D, left: D, right: D, bottom: D, pointerEvents: "none", ...r }, className: l2, onMouseEnter: T.startPause, onMouseLeave: T.endPause }, g2.map((d2) => {
+    let c2 = d2.position || t2, m2 = T.calculateOffset(d2, { reverseOrder: e2, gutter: s2, defaultPosition: t2 }), p2 = Me(c2, m2);
+    return reactExports.createElement(we, { id: d2.id, key: d2.id, onHeightUpdate: T.updateHeight, className: d2.visible ? Ce : "", style: p2 }, d2.type === "custom" ? h(d2.message, d2) : a2 ? a2(d2) : reactExports.createElement(N, { toast: d2, position: c2 }));
+  }));
+};
+var zt = n;
+const LocationPicker = ({
+  latitude,
+  longitude,
+  onLocationSelect,
+  venueName,
+  radius = 100,
+  onRadiusChange,
+  showRadiusCircle = true
+}) => {
+  const [searchQuery, setSearchQuery] = reactExports.useState("");
+  const [searching, setSearching] = reactExports.useState(false);
+  const [searchResults, setSearchResults] = reactExports.useState([]);
+  const [position, setPosition] = reactExports.useState(
+    latitude !== null && longitude !== null ? [latitude, longitude] : null
+  );
+  const [mapLoaded, setMapLoaded] = reactExports.useState(false);
+  const [mapError, setMapError] = reactExports.useState(null);
+  const [showSearchResults, setShowSearchResults] = reactExports.useState(false);
+  const searchRef = reactExports.useRef(null);
+  const mapContainerRef = reactExports.useRef(null);
+  const mapRef = reactExports.useRef(null);
+  const markerRef = reactExports.useRef(null);
+  const circleRef = reactExports.useRef(null);
+  const leafletRef = reactExports.useRef(null);
+  const isConfirmed = position !== null && latitude !== null && longitude !== null && Math.abs(position[0] - latitude) < 1e-7 && Math.abs(position[1] - longitude) < 1e-7;
+  reactExports.useEffect(() => {
+    let cancelled = false;
+    const initMap = async () => {
+      if (!mapContainerRef.current) return;
+      if (mapRef.current) return;
+      try {
+        const L2 = (await __vitePreload(async () => {
+          const { default: __vite_default__ } = await Promise.resolve().then(() => leafletSrc);
+          return { default: __vite_default__ };
+        }, true ? void 0 : void 0)).default;
+        delete L2.Icon.Default.prototype._getIconUrl;
+        L2.Icon.Default.mergeOptions({
+          iconUrl: "https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon.png",
+          iconRetinaUrl: "https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon-2x.png",
+          shadowUrl: "https://unpkg.com/leaflet@1.7.1/dist/images/marker-shadow.png"
+        });
+        leafletRef.current = L2;
+        if (mapContainerRef.current._leaflet_id) {
+          mapContainerRef.current._leaflet_id = null;
+        }
+        const map = L2.map(mapContainerRef.current, {
+          center: [8.521826076323629, 124.57249491758405],
+          zoom: 17,
+          zoomControl: false,
+          maxZoom: 19,
+          minZoom: 12
+        });
+        if (cancelled) {
+          map.remove();
+          return;
+        }
+        L2.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          {
+            attribution: '&copy; <a href="https://www.esri.com/">Esri</a>',
+            maxZoom: 19,
+            minZoom: 12
+          }
+        ).addTo(map);
+        L2.control.zoom({ position: "topright" }).addTo(map);
+        map.on("click", (e2) => {
+          const { lat, lng } = e2.latlng;
+          setPosition([lat, lng]);
+          updateMarker(L2, lat, lng);
+        });
+        if (position) {
+          updateMarker(L2, position[0], position[1]);
+        }
+        mapRef.current = map;
+        setTimeout(() => {
+          if (cancelled) return;
+          map.invalidateSize();
+          setMapLoaded(true);
+        }, 200);
+      } catch (err) {
+        console.error("Leaflet init error:", err);
+        if (!cancelled) {
+          setMapError(err?.message || "Failed to load map");
+          zt.error("Failed to load map. Check console for details.");
+        }
+      }
+    };
+    initMap();
+    return () => {
+      cancelled = true;
+      if (circleRef.current) {
+        try {
+          circleRef.current.remove();
+        } catch {
+        }
+        circleRef.current = null;
+      }
+      if (mapRef.current) {
+        try {
+          mapRef.current.remove();
+        } catch {
+        }
+        mapRef.current = null;
+      }
+      markerRef.current = null;
+      if (mapContainerRef.current) {
+        mapContainerRef.current._leaflet_id = null;
+      }
+    };
+  }, []);
+  reactExports.useEffect(() => {
+    if (!mapRef.current || !leafletRef.current) return;
+    if (latitude !== null && longitude !== null) {
+      updateMarker(leafletRef.current, latitude, longitude, true);
+      setPosition([latitude, longitude]);
+    }
+  }, [latitude, longitude]);
+  reactExports.useEffect(() => {
+    if (!mapRef.current || !leafletRef.current) return;
+    const L2 = leafletRef.current;
+    if (circleRef.current) {
+      circleRef.current.remove();
+      circleRef.current = null;
+    }
+    if (!showRadiusCircle) return;
+    if (!position || !radius || radius <= 0) return;
+    const circle = L2.circle(position, {
+      radius: Number(radius),
+      color: "#D4AF37",
+      fillColor: "#D4AF37",
+      fillOpacity: 0.12,
+      weight: 2,
+      dashArray: "6, 4"
+    }).addTo(mapRef.current);
+    circle.bindPopup(
+      `<div style="text-align:center">
+         <strong>Geofence Boundary</strong><br/>
+         <span style="font-size:11px;color:#666">Radius: ${radius}m</span>
+       </div>`
+    );
+    circleRef.current = circle;
+  }, [position, radius, showRadiusCircle]);
+  const updateMarker = (L2, lat, lng, panTo = false) => {
+    if (!mapRef.current) return;
+    if (markerRef.current) {
+      markerRef.current.setLatLng([lat, lng]);
+    } else {
+      const marker = L2.marker([lat, lng], { draggable: true }).addTo(
+        mapRef.current
+      );
+      marker.bindPopup(`
+        <div style="text-align:center">
+          <strong>${venueName || "Selected Location"}</strong><br/>
+          <span style="font-size:11px;color:#666">
+            ${lat.toFixed(6)}, ${lng.toFixed(6)}
+          </span>
+        </div>
+      `);
+      marker.on("dragend", (e2) => {
+        const pos = e2.target.getLatLng();
+        setPosition([pos.lat, pos.lng]);
+      });
+      markerRef.current = marker;
+    }
+    if (circleRef.current) {
+      circleRef.current.setLatLng([lat, lng]);
+    }
+    if (panTo) {
+      mapRef.current.setView([lat, lng], 17);
+    }
+  };
+  const searchLocation = async (query) => {
+    if (!query.trim()) {
+      setSearchResults([]);
+      setShowSearchResults(false);
+      return;
+    }
+    setSearching(true);
+    setShowSearchResults(true);
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
+          query
+        )}&limit=5&countrycodes=ph`
+      );
+      const data = await response.json();
+      setSearchResults(data);
+    } catch (error) {
+      console.error("Search error:", error);
+      zt.error("Failed to search location");
+    } finally {
+      setSearching(false);
+    }
+  };
+  const selectSearchResult = (result) => {
+    const lat = parseFloat(result.lat);
+    const lng = parseFloat(result.lon);
+    setPosition([lat, lng]);
+    setSearchResults([]);
+    setShowSearchResults(false);
+    setSearchQuery(result.display_name.split(",")[0]);
+    if (mapRef.current && leafletRef.current) {
+      updateMarker(leafletRef.current, lat, lng, true);
+    }
+    zt(
+      `Previewing ${result.display_name.split(",")[0]}. Click "Confirm Location" to use it.`,
+      { icon: "👁️" }
+    );
+  };
+  const getCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      zt.error("Geolocation is not supported by your browser");
+      return;
+    }
+    zt.loading("Getting your location...");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude: lat, longitude: lng } = pos.coords;
+        setPosition([lat, lng]);
+        if (mapRef.current && leafletRef.current) {
+          updateMarker(leafletRef.current, lat, lng, true);
+        }
+        zt.dismiss();
+        zt(`Previewing your location. Click "Confirm Location" to use it.`, {
+          icon: "👁️"
+        });
+      },
+      (error) => {
+        console.error(error);
+        zt.dismiss();
+        zt.error("Unable to get your location. Please try searching.");
+      },
+      { enableHighAccuracy: true }
+    );
+  };
+  reactExports.useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (searchRef.current && !searchRef.current.contains(event.target)) {
+        setShowSearchResults(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+  const quickVenues = [
+    {
+      label: "📍 OCC Main Campus",
+      lat: 8.52182,
+      lng: 124.57244
+    },
+    { label: "🏟️ OCC Gymnasium", lat: 8.5215, lng: 124.572294 },
+    { label: "🏟️ Taboc Opol Gymnasium", lat: 8.518316, lng: 124.576157 },
+    { label: "🏟️ Opol Boardwalk", lat: 8.521507, lng: 124.575593 }
+  ];
+  const previewQuickVenue = (venue) => {
+    if (mapRef.current && leafletRef.current) {
+      mapRef.current.setView([venue.lat, venue.lng], 18);
+      updateMarker(leafletRef.current, venue.lat, venue.lng);
+    }
+    setPosition([venue.lat, venue.lng]);
+    zt(`Previewing ${venue.label}. Click "Confirm Location" to use it.`, {
+      icon: "👁️"
+    });
+  };
+  const confirmCurrentPosition = () => {
+    if (position) {
+      onLocationSelect(position[0], position[1]);
+      zt.success("Location confirmed!");
+    } else {
+      zt.error("Click on the map first to pick a location");
+    }
+  };
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col sm:flex-row gap-2", ref: searchRef, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 relative", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "input",
+          {
+            type: "text",
+            className: "input pr-10",
+            placeholder: "Search for a location in Opol, Misamis Oriental...",
+            value: searchQuery,
+            onChange: (e2) => {
+              setSearchQuery(e2.target.value);
+              if (e2.target.value.length > 2) {
+                searchLocation(e2.target.value);
+              } else {
+                setSearchResults([]);
+                setShowSearchResults(false);
+              }
+            },
+            onKeyDown: (e2) => {
+              if (e2.key === "Enter") {
+                e2.preventDefault();
+                searchLocation(searchQuery);
+              }
+            }
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "button",
+          {
+            type: "button",
+            className: "absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600",
+            onClick: () => searchLocation(searchQuery),
+            disabled: searching,
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "i",
+              {
+                className: `fas ${searching ? "fa-spinner fa-spin" : "fa-search"}`
+              }
+            )
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary btn-sm whitespace-nowrap",
+          onClick: getCurrentLocation,
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-location-dot mr-1" }),
+            "Use My Location"
+          ]
+        }
+      )
+    ] }),
+    showSearchResults && searchResults.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-white border border-slate-200 rounded-lg shadow-lg max-h-60 overflow-y-auto z-10 relative", children: searchResults.map((result, index) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "button",
+      {
+        type: "button",
+        className: "w-full text-left px-4 py-2 hover:bg-slate-50 border-b border-slate-100 last:border-0 transition-colors flex items-start gap-2",
+        onClick: () => selectSearchResult(result),
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-map-pin text-gold-500 mt-1" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-sm font-medium text-navy-900", children: result.display_name.split(",")[0] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-slate-500", children: result.display_name.split(",").slice(1).join(",").trim() })
+          ] })
+        ]
+      },
+      index
+    )) }),
+    onRadiusChange && showRadiusCircle && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 px-1", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "text-xs font-medium text-slate-600 whitespace-nowrap", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-circle-notch text-gold-500 mr-1" }),
+        "Geofence"
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "input",
+        {
+          type: "range",
+          min: 10,
+          max: 500,
+          step: 10,
+          value: radius,
+          onChange: (e2) => onRadiusChange(parseInt(e2.target.value)),
+          className: "flex-1 accent-gold-500"
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs font-semibold text-navy-900 tabular-nums w-12 text-right", children: [
+        radius,
+        "m"
+      ] })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "div",
+        {
+          ref: mapContainerRef,
+          className: "h-[400px] rounded-xl overflow-hidden border border-slate-200 bg-slate-900",
+          style: { width: "100%", minHeight: 400 }
+        }
+      ),
+      !mapLoaded && !mapError && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute inset-0 flex items-center justify-center bg-slate-900/80 rounded-xl", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-center", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-spinner fa-spin text-3xl text-gold-500 mb-2" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-white/70", children: "Loading satellite map..." })
+      ] }) }),
+      mapError && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute inset-0 flex items-center justify-center bg-slate-900/90 rounded-xl", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-center p-6", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-exclamation-triangle text-4xl text-red-400 mb-3" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-white font-medium mb-1", children: "Map failed to load" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-white/60 mb-3", children: mapError }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            onClick: () => window.location.reload(),
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-sync mr-1" }),
+              " Reload Page"
+            ]
+          }
+        )
+      ] }) }),
+      mapLoaded && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "absolute bottom-3 left-1/2 -translate-x-1/2 bg-black/70 backdrop-blur-sm px-4 py-2 rounded-lg shadow-md text-xs text-white/80 border border-white/10", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-hand-pointer text-gold-400 mr-1" }),
+        "Click on the map to set location • Drag marker to adjust"
+      ] }),
+      showRadiusCircle && position && radius > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "absolute top-3 left-3 bg-black/70 backdrop-blur-sm px-3 py-1.5 rounded-lg shadow-md text-xs text-white/90 border border-gold-500/30 flex items-center gap-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-block w-3 h-3 rounded-full border-2 border-dashed border-gold-400" }),
+        "Geofence: ",
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-semibold text-gold-300", children: [
+          radius,
+          "m"
+        ] })
+      ] })
+    ] }),
+    position && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "div",
+      {
+        className: `rounded-lg p-3 border ${isConfirmed ? "bg-emerald-50 border-emerald-200" : "bg-amber-50 border-amber-200"}`,
+        children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "p",
+              {
+                className: `text-sm font-medium ${isConfirmed ? "text-emerald-700" : "text-amber-700"}`,
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "i",
+                    {
+                      className: `fas ${isConfirmed ? "fa-check-circle" : "fa-eye"} mr-1`
+                    }
+                  ),
+                  isConfirmed ? "Location saved" : "Preview — not saved yet"
+                ]
+              }
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "p",
+              {
+                className: `text-xs ${isConfirmed ? "text-emerald-600" : "text-amber-600"}`,
+                children: [
+                  "Lat: ",
+                  position[0].toFixed(6),
+                  ", Lng: ",
+                  position[1].toFixed(6)
+                ]
+              }
+            ),
+            venueName && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "p",
+              {
+                className: `text-xs ${isConfirmed ? "text-emerald-600" : "text-amber-600"}`,
+                children: [
+                  "Venue: ",
+                  venueName
+                ]
+              }
+            ),
+            showRadiusCircle && radius > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "p",
+              {
+                className: `text-xs ${isConfirmed ? "text-emerald-600" : "text-amber-600"}`,
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-circle-notch mr-1" }),
+                  "Geofence: ",
+                  radius,
+                  "m radius"
+                ]
+              }
+            ),
+            !isConfirmed && (latitude || longitude) && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-amber-700 mt-1", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-exclamation-triangle mr-1" }),
+              "This differs from the saved location. Click",
+              " ",
+              /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: "Confirm" }),
+              " to update."
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
+            !isConfirmed && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-success btn-sm",
+                onClick: confirmCurrentPosition,
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-check mr-1" }),
+                  "Confirm Location"
+                ]
+              }
+            ),
+            isConfirmed && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs text-emerald-600 flex items-center", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-check-circle mr-1" }),
+              "Saved"
+            ] })
+          ] })
+        ] })
+      }
+    ),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-2", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-slate-400 self-center", children: "📍 Quick preview:" }),
+      quickVenues.map((place, index) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "button",
+        {
+          type: "button",
+          className: `px-3 py-1 rounded-full text-xs transition-colors ${position && position[0] === place.lat && position[1] === place.lng ? "bg-gold-500 text-white" : "bg-slate-100 hover:bg-slate-200 text-slate-600"}`,
+          onClick: () => previewQuickVenue(place),
+          children: place.label
+        },
+        index
+      ))
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-blue-50 rounded-lg p-3 border border-blue-200", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-2", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-info-circle text-blue-500 mt-0.5" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-blue-700 font-medium", children: "Opol Community College" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-blue-600", children: "Poblacion, Opol, Misamis Oriental, Philippines" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-blue-500 mt-1", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-lightbulb mr-1" }),
+          "Click on the map, drag the marker, or preview a quick place — then click ",
+          /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: "Confirm Location" }),
+          " to save it. The",
+          " ",
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-gold-600 font-medium", children: "gold dashed circle" }),
+          " ",
+          "shows the geofence boundary."
+        ] })
+      ] })
+    ] }) })
+  ] });
+};
+const phtTime = (value) => value ? new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "medium", hour12: true }).format(new Date(value)) : "—";
+function phtInput(value) {
+  if (!value) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(value));
+  const get = (type) => parts.find((p2) => p2.type === type)?.value;
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
+}
+const phtInstant = (value) => (/* @__PURE__ */ new Date(value + "+08:00")).toISOString();
+function SessionEditor({ session, onSaved }) {
+  const [open, setOpen] = reactExports.useState(false), [form, setForm] = reactExports.useState({}), [busy, setBusy] = reactExports.useState(false), [error, setError] = reactExports.useState("");
+  const lock = reactExports.useRef(false);
+  const field = (name, value) => setForm((v2) => ({ ...v2, [name]: value }));
+  async function save(e2) {
+    e2.preventDefault();
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await secureRequest(`/attendance/sessions/${session.id}`, "PUT", { ...form, scheduled_start: phtInstant(form.scheduled_start), scheduled_end: phtInstant(form.scheduled_end) });
+      setOpen(false);
+      onSaved();
+    } catch (error2) {
+      setError(error2.message);
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+  if (!session) return null;
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "border rounded p-3", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy, onClick: () => {
+      setForm({ expected_version: session.rules_version ?? 1, description: session.description || "", scheduled_start: phtInput(session.scheduled_start || session.start_time), scheduled_end: phtInput(session.scheduled_end || session.end_time), grace_period_minutes: session.grace_period_minutes ?? 15, require_location: !!session.require_location, latitude: session.latitude == null ? null : Number(session.latitude), longitude: session.longitude == null ? null : Number(session.longitude), geofence_radius: session.geofence_radius ?? 100, reason: "" });
+      setError("");
+      setOpen((v2) => !v2);
+    }, children: open ? "Close session editor" : "Edit session time / place" }),
+    open && /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: save, className: "space-y-3 mt-3", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: "All times are Philippine time. Actual attendance timestamps are preserved. Older downloaded rules require review after an edit." }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
+        "Description",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", value: form.description, onChange: (e2) => field("description", e2.target.value), maxLength: 500 })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
+        "Time-in starts",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", type: "datetime-local", required: true, value: form.scheduled_start, onChange: (e2) => field("scheduled_start", e2.target.value) })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
+        "Time-out opens / session ends",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", type: "datetime-local", required: true, value: form.scheduled_end, min: form.scheduled_start, onChange: (e2) => field("scheduled_end", e2.target.value) })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
+        "Late grace (minutes)",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", type: "number", min: 0, max: 120, required: true, value: form.grace_period_minutes, onChange: (e2) => field("grace_period_minutes", Number(e2.target.value)) })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "checkbox", checked: form.require_location, onChange: (e2) => field("require_location", e2.target.checked) }),
+        "Require location at both scans"
+      ] }),
+      form.require_location && /* @__PURE__ */ jsxRuntimeExports.jsx(LocationPicker, { latitude: form.latitude, longitude: form.longitude, radius: form.geofence_radius, onLocationSelect: (latitude, longitude) => setForm((v2) => ({ ...v2, latitude, longitude })), onRadiusChange: (radius) => field("geofence_radius", radius) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
+        "Geofence radius (metres)",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", type: "number", min: 10, max: 1e3, value: form.geofence_radius, onChange: (e2) => field("geofence_radius", Number(e2.target.value)) })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
+        "Reason for edit",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", required: true, minLength: 3, maxLength: 500, value: form.reason, onChange: (e2) => field("reason", e2.target.value) })
+      ] }),
+      error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", children: error }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-primary", disabled: busy, children: busy ? "Saving…" : "Save session changes" })
+    ] })
+  ] });
+}
 function DirectoryFilters({ course, section, onCourse, onSection }) {
   const query = useQuery({ queryKey: ["directory-options", getCurrentUserId()], queryFn: () => secureRequest("/directory/options"), staleTime: 0 });
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-3", children: [
@@ -14886,229 +15146,321 @@ function DirectoryFilters({ course, section, onCourse, onSection }) {
     query.error && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-secondary", onClick: () => query.refetch(), children: "Retry filters" })
   ] });
 }
-const localInput = phtInput;
+const attendanceMarks = ["present", "late", "absent", "excused"];
+const attendanceStatuses = ["all", ...attendanceMarks, "pending", "not_recorded", "rejected"];
+const attendanceLabel = (value) => ({ all: "All students", present: "Present", late: "Late", absent: "Absent", excused: "Excused", pending: "Pending review", not_recorded: "Unmarked", rejected: "Rejected" })[value] ?? value;
+function studentName$1(student) {
+  const given = [student.user?.first_name, student.user?.middle_name].filter(Boolean).join(" ");
+  return [student.user?.last_name, given].filter(Boolean).join(", ");
+}
+function classRecordRows(students, logs) {
+  const byStudent = /* @__PURE__ */ new Map();
+  for (const log2 of logs) {
+    const previous = byStudent.get(Number(log2.student_id));
+    if (!previous || Number(log2.id) > Number(previous.id)) byStudent.set(Number(log2.student_id), log2);
+  }
+  const unique = new Map(students.map((student) => [Number(student.id), student]));
+  return [...unique.values()].map((student) => {
+    const log2 = byStudent.get(Number(student.id)), raw = log2?.attendance_mark || log2?.status;
+    const mark = attendanceMarks.includes(raw) ? raw : void 0;
+    const status = !log2 ? "not_recorded" : log2.review_status === "pending" || raw === "pending" ? "pending" : log2.review_status === "rejected" ? "rejected" : mark ?? "not_recorded";
+    return { student, log: log2, mark, status };
+  }).sort((a2, b) => studentName$1(a2.student).localeCompare(studentName$1(b.student), void 0, { sensitivity: "base" }) || a2.student.student_id.localeCompare(b.student.student_id));
+}
+function classRecordCounts(rows) {
+  const counts = Object.fromEntries(attendanceStatuses.map((status) => [status, 0]));
+  counts.all = rows.length;
+  for (const row of rows) counts[row.status]++;
+  return counts;
+}
+function normalizeSearch(value) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/[,.]/g, " ").toLocaleLowerCase();
+}
+function filterClassRecordRows(rows, search, status) {
+  const words = normalizeSearch(search).trim().split(/\s+/).filter(Boolean);
+  return rows.filter((row) => {
+    const { student } = row;
+    const text = normalizeSearch([student.student_id, student.user?.first_name, student.user?.middle_name, student.user?.last_name].filter(Boolean).join(" "));
+    return (status === "all" || row.status === status) && words.every((word) => text.includes(word));
+  });
+}
+const tones = { present: "border-emerald-200 bg-emerald-50 text-emerald-800", late: "border-amber-200 bg-amber-50 text-amber-800", absent: "border-rose-200 bg-rose-50 text-rose-800", excused: "border-sky-200 bg-sky-50 text-sky-800", pending: "border-amber-200 bg-amber-50 text-amber-800", not_recorded: "border-slate-200 bg-slate-50 text-slate-700", rejected: "border-rose-200 bg-rose-50 text-rose-800" };
+const validTime = (value) => !!value && Number.isFinite(Date.parse(value));
+const displayTime = (value) => validTime(value) ? phtTime(value) : "—";
+const inputTime = (value) => validTime(value) ? phtInput(value) : "";
+const savedInstant = (input, original) => validTime(original) && input === inputTime(original) ? new Date(original).toISOString() : phtInstant(input);
 function ClassRecord({ classId }) {
-  const [sessionPage, setSessionPage] = reactExports.useState(1);
-  const [search, setSearch] = reactExports.useState("");
-  const [statusFilter, setStatusFilter] = reactExports.useState("all");
-  const params = useParams();
-  const id = classId ?? Number(params.id);
-  const [course, setCourse] = reactExports.useState(""), [section, setSection] = reactExports.useState(""), [session, setSession] = reactExports.useState(""), [student, setStudent] = reactExports.useState(""), [mark, setMark] = reactExports.useState("present"), [timeIn, setTimeIn] = reactExports.useState(""), [timeOut, setTimeOut] = reactExports.useState(""), [review, setReview] = reactExports.useState("approved"), [reason, setReason] = reactExports.useState(""), [busy, setBusy] = reactExports.useState(false), [message, setMessage] = reactExports.useState("");
-  const lock = reactExports.useRef(false);
-  const query = useQuery({ queryKey: ["class-record", getCurrentUserId(), id, course, section, sessionPage], enabled: !!id, queryFn: () => secureRequest(`/classes/${id}/record?course=${encodeURIComponent(course)}&section=${encodeURIComponent(section)}&session_page=${sessionPage}`), refetchInterval: 3e4 });
-  const data = query.data?.data;
-  const sessionId = Number(session || data?.sessions[0]?.id);
-  const current = data?.sessions.find((s2) => s2.id === sessionId);
-  const roster = current ? classRecordRows(data?.students ?? [], current.logs ?? []) : [];
-  const visibleRows = filterClassRecordRows(roster, search, statusFilter);
+  const params = useParams(), id = classId ?? Number(params.id), userId = getCurrentUserId();
+  const [sessionPage, setSessionPage] = reactExports.useState(1), [session, setSession] = reactExports.useState("");
+  const [course, setCourse] = reactExports.useState(""), [section, setSection] = reactExports.useState("");
+  const [search, setSearch] = reactExports.useState(""), [statusFilter, setStatusFilter] = reactExports.useState("all");
+  const [student, setStudent] = reactExports.useState(""), [mark, setMark] = reactExports.useState("present");
+  const [timeIn, setTimeIn] = reactExports.useState(""), [timeOut, setTimeOut] = reactExports.useState(""), [review, setReview] = reactExports.useState("approved"), [reason, setReason] = reactExports.useState("");
+  const [busy, setBusy] = reactExports.useState(false), [message, setMessage] = reactExports.useState(""), [saveError, setSaveError] = reactExports.useState("");
+  const lock = reactExports.useRef(false), editorRef = reactExports.useRef(null);
+  const query = useQuery({ queryKey: ["class-record", userId, id, course, section, sessionPage], enabled: Number.isFinite(id) && id > 0, queryFn: () => secureRequest(`/classes/${id}/record?course=${encodeURIComponent(course)}&section=${encodeURIComponent(section)}&session_page=${sessionPage}`), refetchInterval: 3e4 });
+  const data = query.data?.data, sessionId = Number(session || data?.sessions?.[0]?.id);
+  const current = data?.sessions?.find((item) => Number(item.id) === sessionId);
+  const roster = reactExports.useMemo(() => current ? classRecordRows(data?.students ?? [], current.logs ?? []) : [], [data?.students, current]);
+  const counts = reactExports.useMemo(() => classRecordCounts(roster), [roster]);
+  const visibleRows = reactExports.useMemo(() => filterClassRecordRows(roster, search, statusFilter), [roster, search, statusFilter]);
+  const selected = roster.find((row) => String(row.student.id) === student);
+  const context = JSON.stringify([userId, id, sessionId, course, section]);
+  const contextRef = reactExports.useRef(context);
+  contextRef.current = context;
+  reactExports.useEffect(() => {
+    setSession("");
+    setSessionPage(1);
+    setSearch("");
+    setStatusFilter("all");
+  }, [id]);
   reactExports.useEffect(() => {
     setStudent("");
     setTimeIn("");
     setTimeOut("");
     setReason("");
     setMessage("");
-  }, [id, sessionId]);
-  async function save(e2) {
-    e2.preventDefault();
+    setSaveError("");
+  }, [context]);
+  function selectStudent(row, nextMark) {
+    const selectedMark = nextMark ?? row.mark ?? "present";
+    setStudent(String(row.student.id));
+    setMark(selectedMark);
+    setTimeIn(["absent", "excused"].includes(selectedMark) ? "" : inputTime(row.log?.check_in_at));
+    setTimeOut(["absent", "excused"].includes(selectedMark) ? "" : inputTime(row.log?.check_out_at));
+    setReview("approved");
+    setReason("");
+    setMessage("");
+    setSaveError("");
+    editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  async function save(event) {
+    event.preventDefault();
     if (lock.current) return;
+    setMessage("");
+    setSaveError("");
+    if (!current || !selected) {
+      setSaveError("Choose an enrolled student and an attendance session.");
+      return;
+    }
+    if (reason.trim().length < 3) {
+      setSaveError("Enter a reason with at least three characters.");
+      return;
+    }
+    if (["present", "late"].includes(mark) && !timeIn) {
+      setSaveError("Enter the actual time-in for a Present or Late record.");
+      return;
+    }
+    const operationContext = context;
     lock.current = true;
     setBusy(true);
     try {
-      await secureRequest(`/attendance/sessions/${sessionId}/manual`, "POST", { student_id: Number(student), status: mark, check_in_at: timeIn ? phtInstant(timeIn) : null, check_out_at: timeOut ? phtInstant(timeOut) : null, review_status: review, reason });
-      setMessage("Attendance saved. Audit history and credited hours updated.");
+      await secureRequest(`/attendance/sessions/${sessionId}/manual`, "POST", { student_id: Number(student), status: mark, check_in_at: timeIn ? savedInstant(timeIn, selected.log?.check_in_at) : null, check_out_at: timeOut ? savedInstant(timeOut, selected.log?.check_out_at) : null, review_status: review, reason: reason.trim() });
+      if (contextRef.current !== operationContext) return;
+      setMessage("Attendance saved. The class record and credited hours have been updated.");
       setReason("");
       await query.refetch();
-    } catch (e22) {
-      setMessage(e22.message);
+    } catch (error) {
+      if (contextRef.current === operationContext) setSaveError(error?.message || "Attendance could not be saved. Try again.");
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
-  function csv() {
-    const rows = [["Student ID", "Name", "Course", "Section", "Time in (PHT)", "Time out (PHT)", "Status", "Review", "Hours"], ...visibleRows.map(({ student: s2, log: l2, status }) => [s2.student_id, `${s2.user?.first_name ?? ""} ${s2.user?.last_name ?? ""}`, s2.course, s2.section, phtTime(l2?.check_in_at), phtTime(l2?.check_out_at), attendanceLabel(status), l2?.review_status ?? "No submission", l2?.review_status === "approved" && l2?.check_in_at && l2?.check_out_at ? l2.credited_hours ?? 0 : 0])];
-    const content = rows.map((r) => r.map((v2) => '"' + String(v2 ?? "").replace(/^[=+@-]/, "'").replaceAll('"', '""') + '"').join(",")).join("\r\n");
-    const url = URL.createObjectURL(new Blob([content], { type: "text/csv" }));
-    const a2 = document.createElement("a");
-    a2.href = url;
-    a2.download = `class-${id}-attendance.csv`;
-    a2.click();
+  function exportCsv() {
+    const rows = [["Student ID", "Name", "Course", "Section", "Time in (PHT)", "Time out (PHT)", "Attendance", "Review", "Hours"], ...visibleRows.map(({ student: s2, log: log2, status }) => [s2.student_id, studentName$1(s2), s2.course, s2.section, displayTime(log2?.check_in_at), displayTime(log2?.check_out_at), attendanceLabel(status), log2?.review_status ?? "No submission", log2?.review_status === "approved" && log2?.check_in_at && log2?.check_out_at ? log2.credited_hours ?? 0 : 0])];
+    const content = rows.map((row) => row.map((value) => '"' + String(value ?? "").replace(/^[=+@-]/, "'").replaceAll('"', '""') + '"').join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([content], { type: "text/csv" })), link = document.createElement("a");
+    link.href = url;
+    link.download = `class-${id}-session-${sessionId}-attendance.csv`;
+    link.click();
     URL.revokeObjectURL(url);
   }
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-4 bg-white p-5 rounded-xl border", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("h2", { className: "text-xl font-bold", children: [
-      "Class record · ",
-      data?.class.name ?? "Loading…"
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-5 rounded-xl border bg-white p-4 sm:p-6", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("h2", { className: "text-xl font-bold", children: [
+        "Class record · ",
+        data?.class?.name ?? "Attendance"
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1 text-sm text-slate-600", children: "Search your class roster, review attendance, and record corrections with a reason." })
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-600", children: "Assigned faculty, Admin and Super Admin · Paginated session history · Corrections require a reason" }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(DirectoryFilters, { course, section, onCourse: setCourse, onSection: setSection }),
-    query.error && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { role: "alert", children: [
+    query.isLoading && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "status", className: "rounded-lg bg-slate-50 p-4", children: "Loading students and attendance sessions…" }),
+    query.error && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { role: "alert", className: "rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-800", children: [
       query.error.message,
-      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn", onClick: () => query.refetch(), children: "Retry" })
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn ml-2", onClick: () => query.refetch(), children: "Retry" })
     ] }),
     data && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
-        "Session",
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input", value: sessionId || "", onChange: (e2) => setSession(e2.target.value), children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Choose session" }),
-          data.sessions.map((s2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("option", { value: s2.id, children: [
-            "#",
-            s2.id,
-            " · ",
-            s2.description || s2.component,
-            " · ",
-            phtTime(s2.scheduled_start || s2.start_time),
-            " → ",
-            phtTime(s2.scheduled_end || s2.end_time),
-            " · ",
-            s2.status === "closed" ? "Inactive" : s2.status
-          ] }, s2.id))
-        ] })
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col gap-3 sm:flex-row sm:items-end", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "min-w-0 flex-1 text-sm font-medium", children: [
+          "Attendance session",
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input mt-1 w-full", value: current ? String(sessionId) : "", disabled: busy, onChange: (event) => setSession(event.target.value), children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Choose session" }),
+            data.sessions.map((item) => /* @__PURE__ */ jsxRuntimeExports.jsxs("option", { value: item.id, children: [
+              "#",
+              item.id,
+              " · ",
+              item.description || item.component || "Attendance",
+              " · ",
+              displayTime(item.scheduled_start || item.start_time)
+            ] }, item.id))
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-secondary", disabled: query.isFetching, onClick: () => query.refetch(), children: query.isFetching ? "Refreshing…" : "Refresh" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-secondary", disabled: !current, onClick: exportCsv, children: "Export filtered CSV" })
       ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: sessionPage <= 1, onClick: () => {
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-2 text-sm", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-secondary", disabled: busy || sessionPage <= 1, onClick: () => {
           setSession("");
-          setSessionPage((p2) => p2 - 1);
+          setSessionPage((page) => page - 1);
         }, children: "Newer sessions" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: sessionPage >= (data.session_meta?.last_page ?? 1), onClick: () => {
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+          "Session history page ",
+          sessionPage,
+          " of ",
+          data.session_meta?.last_page ?? 1
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-secondary", disabled: busy || sessionPage >= (data.session_meta?.last_page ?? 1), onClick: () => {
           setSession("");
-          setSessionPage((p2) => p2 + 1);
+          setSessionPage((page) => page + 1);
         }, children: "Older sessions" })
       ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(SessionEditor, { session: current, onSaved: () => {
-        void query.refetch();
-      } }, sessionId),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", onClick: () => query.refetch(), children: "Refresh" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", onClick: csv, disabled: !current, children: "Export filtered CSV" })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block text-sm font-medium", children: [
-          "Search student name or ID",
-          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "search", className: "input w-full", placeholder: "Search name or student ID", value: search, onChange: (e2) => setSearch(e2.target.value) })
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-2 flex-wrap", role: "group", "aria-label": "Attendance status filters", children: attendanceStatuses.map((status) => /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", "aria-pressed": statusFilter === status, className: `btn ${statusFilter === status ? "btn-primary" : "btn-secondary"}`, onClick: () => setStatusFilter(status), children: [
-          attendanceLabel(status),
-          " · ",
-          status === "all" ? roster.length : roster.filter((row) => row.status === status).length
-        ] }, status)) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm text-slate-600", role: "status", children: [
-          visibleRows.length,
-          " of ",
-          roster.length,
-          " enrolled students shown",
-          query.isFetching ? " · Updating…" : ""
+      current && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-lg bg-slate-50 p-3 text-sm", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-semibold", children: current.description || "Attendance session" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+          displayTime(current.scheduled_start || current.start_time),
+          " → ",
+          displayTime(current.scheduled_end || current.end_time),
+          " · Philippine time"
         ] })
       ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "w-full text-sm", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Student" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Course / section" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Time-in · PHT" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Time-out · PHT" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Status / review" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Hours" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Action" })
-        ] }) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("tbody", { children: visibleRows.map(({ student: s2, log: l2, status }) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { className: "border-b", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { className: "p-2", children: [
-            s2.user?.first_name,
-            " ",
-            s2.user?.last_name,
-            /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-            s2.student_id
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-2 gap-3 lg:grid-cols-4", children: attendanceMarks.map((status) => /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", "aria-pressed": statusFilter === status, className: `rounded-xl border p-4 text-left ${tones[status]} ${statusFilter === status ? "ring-2 ring-slate-500" : ""}`, onClick: () => setStatusFilter((value) => value === status ? "all" : status), children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "block text-2xl font-bold", children: counts[status] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: attendanceLabel(status) })
+      ] }, status)) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3 rounded-xl border p-4", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block text-sm font-medium", children: [
+          "Search student name or student ID",
+          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "search", className: "input mt-1 w-full", placeholder: "Search name or student ID", value: search, onChange: (event) => setSearch(event.target.value) })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-wrap gap-2", role: "group", "aria-label": "Attendance status filters", children: attendanceStatuses.map((status) => /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", "aria-pressed": statusFilter === status, className: `btn btn-sm ${statusFilter === status ? "btn-primary" : "btn-secondary"}`, onClick: () => setStatusFilter(status), children: [
+          attendanceLabel(status),
+          " · ",
+          counts[status]
+        ] }, status)) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { role: "status", children: [
+            visibleRows.length,
+            " of ",
+            roster.length,
+            " enrolled students shown",
+            query.isFetching ? " · Updating…" : ""
           ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-            s2.course,
-            " / ",
-            s2.section
+          (search || statusFilter !== "all") && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "underline", onClick: () => {
+            setSearch("");
+            setStatusFilter("all");
+          }, children: "Clear search and status filter" })
+        ] })
+      ] }),
+      !current ? /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "rounded-lg bg-slate-50 p-4", children: "No attendance session is available on this page." }) : visibleRows.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "rounded-lg bg-slate-50 p-4", children: roster.length === 0 ? "No enrolled students match the course and section filters." : "No students match your search and attendance filter." }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid gap-3 xl:grid-cols-2", children: visibleRows.map((row) => {
+        const { student: s2, log: log2, status } = row, name = studentName$1(s2) || s2.student_id;
+        const initials = [s2.user?.first_name?.[0], s2.user?.last_name?.[0]].filter(Boolean).join("") || "—";
+        return /* @__PURE__ */ jsxRuntimeExports.jsxs("article", { className: `space-y-3 rounded-xl border p-4 ${student === String(s2.id) ? "ring-2 ring-indigo-400" : ""}`, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-3", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold", "aria-hidden": "true", children: initials }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "break-words font-semibold", children: name }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-600", children: s2.student_id }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-slate-500", children: [
+                s2.course || "—",
+                " · Section ",
+                s2.section || "—"
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `rounded-full border px-2 py-1 text-xs font-semibold ${tones[status]}`, children: attendanceLabel(status) })
           ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-            phtTime(l2?.check_in_at),
-            l2?.time_in_received_at && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs text-slate-500", children: [
-              "Received: ",
-              phtTime(l2.time_in_received_at)
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("dl", { className: "grid grid-cols-2 gap-2 text-xs", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("dt", { className: "text-slate-500", children: "Time-in · PHT" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("dd", { children: displayTime(log2?.check_in_at) })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("dt", { className: "text-slate-500", children: "Time-out · PHT" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("dd", { children: displayTime(log2?.check_out_at) })
             ] })
           ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-            phtTime(l2?.check_out_at),
-            l2?.time_out_received_at && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs text-slate-500", children: [
-              "Received: ",
-              phtTime(l2.time_out_received_at)
-            ] })
+          status === "pending" && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-amber-800", children: "A submission is waiting for faculty review. No approved hours yet." }),
+          status === "rejected" && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-rose-800", children: "This submission was rejected. No approved credit." }),
+          log2 && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-slate-600", children: [
+            "Credited hours: ",
+            log2.review_status === "approved" && log2.check_in_at && log2.check_out_at ? log2.credited_hours ?? 0 : 0,
+            log2.check_in_at && !log2.check_out_at ? " · Waiting for time-out" : ""
           ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { children: [
-            attendanceLabel(status),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-slate-500", children: !l2 ? "No submission" : l2.review_status === "pending" ? "Pending faculty review" : l2.review_status })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: !l2 ? "0" : l2.check_in_at && !l2.check_out_at ? "Waiting for time-out" : l2.review_status !== "approved" ? "0 · No approved credit" : l2.credited_hours ?? 0 }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn-sm", onClick: () => {
-            setStudent(String(s2.id));
-            setMark(["present", "late", "absent", "excused"].includes(status) ? status : "present");
-            setTimeIn(localInput(l2?.check_in_at));
-            setTimeOut(localInput(l2?.check_out_at));
-            setReview("approved");
-            setReason("");
-          }, children: l2 ? "Review / correct" : "Record attendance" }) })
-        ] }, s2.id)) })
-      ] }) }),
-      visibleRows.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: !current ? "Select an attendance session to view its roster." : "No students match these filters." }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-600", children: "Not recorded means no attendance submission. Confirm Absent or Excused through a recorded correction with a reason." }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: save, className: "space-y-3 border-t pt-4", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "font-semibold", children: "Manual attendance / correction" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid sm:grid-cols-2 gap-3", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-2 gap-2 sm:grid-cols-4", role: "group", "aria-label": `Record attendance for ${name}`, children: attendanceMarks.map((value) => /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", disabled: busy, className: `rounded-lg border px-2 py-2 text-sm font-medium ${row.mark === value ? tones[value] : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`, onClick: () => selectStudent(row, value), children: attendanceLabel(value) }, value)) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", disabled: busy, className: "text-sm font-medium text-indigo-700 underline", onClick: () => selectStudent(row), children: log2 ? "Review / correct record" : "Enter attendance details" })
+        ] }, s2.id);
+      }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-600", children: "Unmarked means no attendance record. Students are not automatically marked absent. Choose a mark, enter the actual times when required, and save with a reason." }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { ref: editorRef, onSubmit: save, className: "scroll-mt-6 space-y-4 rounded-xl border bg-slate-50 p-4", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "font-semibold", children: selected ? `Attendance for ${studentName$1(selected.student) || selected.student.student_id}` : "Manual attendance / correction" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-600", children: "Selecting a mark above opens these details. The record changes only when you save." })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid gap-3 sm:grid-cols-2", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "text-sm font-medium", children: [
             "Student",
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input", required: true, value: student, onChange: (e2) => setStudent(e2.target.value), children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Select student" }),
-              data.students.map((s2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("option", { value: s2.id, children: [
-                s2.student_id,
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input mt-1 w-full", required: true, disabled: busy || !current, value: student, onChange: (event) => {
+              const row = roster.find((item) => String(item.student.id) === event.target.value);
+              if (row) selectStudent(row);
+              else setStudent("");
+            }, children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Select an enrolled student" }),
+              roster.map((row) => /* @__PURE__ */ jsxRuntimeExports.jsxs("option", { value: row.student.id, children: [
+                row.student.student_id,
                 " · ",
-                s2.user?.first_name,
-                " ",
-                s2.user?.last_name,
-                " · ",
-                s2.course,
-                " / ",
-                s2.section
-              ] }, s2.id))
+                studentName$1(row.student)
+              ] }, row.student.id))
             ] })
           ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
-            "Status",
-            /* @__PURE__ */ jsxRuntimeExports.jsx("select", { className: "input", value: mark, onChange: (e2) => {
-              setMark(e2.target.value);
-              if (["absent", "excused"].includes(e2.target.value)) {
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "text-sm font-medium", children: [
+            "Attendance mark",
+            /* @__PURE__ */ jsxRuntimeExports.jsx("select", { className: "input mt-1 w-full", value: mark, disabled: busy, onChange: (event) => {
+              const value = event.target.value;
+              setMark(value);
+              if (["absent", "excused"].includes(value)) {
                 setTimeIn("");
                 setTimeOut("");
               }
-            }, children: ["present", "late", "absent", "excused"].map((v2) => /* @__PURE__ */ jsxRuntimeExports.jsx("option", { children: v2 }, v2)) })
+            }, children: attendanceMarks.map((value) => /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value, children: attendanceLabel(value) }, value)) })
           ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
-            "Time-in",
-            /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "datetime-local", className: "input", value: timeIn, required: ["present", "late"].includes(mark), onChange: (e2) => setTimeIn(e2.target.value) })
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "text-sm font-medium", children: [
+            "Actual time-in · PHT",
+            /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "datetime-local", className: "input mt-1 w-full", disabled: busy || ["absent", "excused"].includes(mark), required: ["present", "late"].includes(mark), value: timeIn, onChange: (event) => setTimeIn(event.target.value) })
           ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
-            "Time-out",
-            /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "datetime-local", className: "input", value: timeOut, onChange: (e2) => setTimeOut(e2.target.value) })
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "text-sm font-medium", children: [
+            "Actual time-out · PHT",
+            /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "datetime-local", className: "input mt-1 w-full", disabled: busy || ["absent", "excused"].includes(mark), min: timeIn || void 0, value: timeOut, onChange: (event) => setTimeOut(event.target.value) })
           ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "text-sm font-medium", children: [
             "Review decision",
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input", value: review, onChange: (e2) => setReview(e2.target.value), children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "approved", children: "Approve" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input mt-1 w-full", value: review, disabled: busy, onChange: (event) => setReview(event.target.value), children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "approved", children: "Approve record" }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "rejected", children: "Reject / no credit" })
             ] })
           ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
-            "Reason",
-            /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input", minLength: 3, maxLength: 500, required: true, value: reason, onChange: (e2) => setReason(e2.target.value) })
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "text-sm font-medium", children: [
+            "Reason for this entry or correction",
+            /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input mt-1 w-full", required: true, minLength: 3, maxLength: 500, disabled: busy, value: reason, placeholder: "Explain this attendance entry", onChange: (event) => setReason(event.target.value) })
           ] })
         ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-600", children: "Credit uses approved elapsed time within the scheduled session. No time-out or pending/rejected record means no new credit." }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-primary", disabled: busy || !current, children: busy ? "Saving…" : "Save attendance" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "status", children: message })
-      ] })
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-600", children: "Credited hours use approved elapsed time within the scheduled session. A missing time-out or pending/rejected record does not earn new credit." }),
+        saveError && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-800", children: saveError }),
+        message && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "status", className: "rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-800", children: message }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-primary", disabled: busy || !current || !student, children: busy ? "Saving attendance…" : "Save attendance" })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(SessionEditor, { session: current, onSaved: () => {
+        void query.refetch();
+      } }, sessionId)
     ] })
   ] });
 }
@@ -16283,46 +16635,6 @@ function PhilippineClock() {
     ] })
   ] });
 }
-const useAuth = () => {
-  const [token, setToken2] = reactExports.useState(() => localStorage.getItem("token"));
-  const [user, setUser] = reactExports.useState(() => {
-    const userStr = localStorage.getItem("user");
-    return userStr ? JSON.parse(userStr) : null;
-  });
-  reactExports.useEffect(() => {
-    const handleStorage = () => {
-      setToken2(localStorage.getItem("token"));
-      const userStr = localStorage.getItem("user");
-      setUser(userStr ? JSON.parse(userStr) : null);
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, []);
-  const logout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("nstp_token");
-    localStorage.removeItem("user");
-    localStorage.removeItem("nstp_user");
-    setToken2(null);
-    setUser(null);
-    window.location.href = "/login";
-  };
-  const isAuthenticated = !!token;
-  const isSuperAdmin = user?.role === "super_admin";
-  const isAdmin = user?.role === "admin" || user?.role === "super_admin";
-  const isFaculty = user?.role === "faculty";
-  const isStudent = user?.role === "student";
-  return {
-    token,
-    user,
-    logout,
-    isAuthenticated,
-    isSuperAdmin,
-    isAdmin,
-    isFaculty,
-    isStudent
-  };
-};
 async function communityRequest(path, method = "GET", body, signal) {
   const response = await fetch(`${API_URL}${path}`, {
     method,
@@ -16661,6 +16973,12 @@ const Sidebar = ({
           badge: 3,
           badgeType: "danger",
           roles: ["super_admin"]
+        },
+        {
+          label: "Identity Verification",
+          icon: "fa-id-card",
+          path: userRole === "faculty" ? "/faculty/students/identity-verification" : "/admin/students/identity-verification",
+          roles: ["super_admin", "admin", "faculty"]
         },
         {
           label: "Classes",
@@ -50915,6 +51233,7 @@ const App = () => {
           element: isAuthenticated && passwordChangeRequired ? /* @__PURE__ */ jsxRuntimeExports.jsx(Navigate, { to: "/change-temporary-password", replace: true }) : isAuthenticated && isAdmin ? /* @__PURE__ */ jsxRuntimeExports.jsx(AdminLayout, { children: /* @__PURE__ */ jsxRuntimeExports.jsxs(Routes, { children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { index: true, element: /* @__PURE__ */ jsxRuntimeExports.jsx(Dashboard, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "classes/:id/record", element: /* @__PURE__ */ jsxRuntimeExports.jsx(ClassRecord, {}) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/identity-verification", element: /* @__PURE__ */ jsxRuntimeExports.jsx(IdentityReviews, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               Route,
               {
@@ -51130,6 +51449,7 @@ const App = () => {
               }
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "classes/:id/record", element: /* @__PURE__ */ jsxRuntimeExports.jsx(ClassRecord, {}) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/identity-verification", element: /* @__PURE__ */ jsxRuntimeExports.jsx(IdentityReviews, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               Route,
               {
@@ -51320,4 +51640,4 @@ startSyncEngine();
 ReactDOM.createRoot(document.getElementById("root")).render(
   /* @__PURE__ */ jsxRuntimeExports.jsx(React.StrictMode, { children: /* @__PURE__ */ jsxRuntimeExports.jsx(App, {}) })
 );
-//# sourceMappingURL=main-DoQ1B9lR.js.map
+//# sourceMappingURL=main-eFn0gau0.js.map

@@ -225,6 +225,12 @@ const Sidebar: React.FC<SidebarProps> = ({
           roles: ["super_admin"],
         },
         {
+          label: "Identity Verification",
+          icon: "fa-id-card",
+          path: userRole === "faculty" ? "/faculty/students/identity-verification" : "/admin/students/identity-verification",
+          roles: ["super_admin", "admin", "faculty"],
+        },
+        {
           label: "Classes",
           icon: "fa-chalkboard-teacher",
           path: "/admin/classes",

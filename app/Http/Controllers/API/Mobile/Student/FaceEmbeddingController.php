@@ -30,7 +30,7 @@ class FaceEmbeddingController extends Controller
         $size = (int) config('face.embedding_size', 192);
 
         $validator = Validator::make($request->all(), [
-            'pipeline_version' => 'required|in:aligned-v2',
+            'pipeline_version' => 'required|in:aligned-v3',
             'embeddings' => 'required|array',
             'embeddings.front' => "required|array|size:{$size}",
             'embeddings.left'  => "required|array|size:{$size}",
@@ -80,9 +80,14 @@ class FaceEmbeddingController extends Controller
                     ->exists();
 
                 if ($exists) {
+                    $check=$this->matching->matchForStudent($student,array_map('floatval',$request->input('embeddings.front')),'aligned-v3');
+                    if(!$check['matched'])throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['success'=>false,'code'=>'FACE_NOT_MATCHED','message'=>'This face does not match the registered face for '.trim(($request->user()->first_name??'').' '.($request->user()->last_name??'')).'. The existing registration was not changed.'],409));
                     $alreadyRegistered = true;
                     return;
                 }
+
+                // Approval is checked under the student/request locks in this same transaction.
+                app(\App\Services\IdentityApproval::class)->requireApproved($student);
 
                 $poses=[];
                 foreach (['front','left','right'] as $pose) $poses[$pose]=$this->matching->l2Normalize(array_map('floatval',$request->input("embeddings.{$pose}")));
@@ -96,7 +101,7 @@ class FaceEmbeddingController extends Controller
                     );
 
                     FaceEmbedding::create([
-                        'pipeline_version' => 'aligned-v2',
+                        'pipeline_version' => 'aligned-v3',
                         'student_id' => $student->id,
                         'pose' => $pose,
                         'embedding' => $normalized,
@@ -170,7 +175,7 @@ class FaceEmbeddingController extends Controller
                 'registered_at' => $latest?->updated_at?->toIso8601String(),
                 'poses_count' => $count,
                 'pipeline_version' => $latest?->pipeline_version ?? 'legacy',
-                'needs_review' => $count>0 && FaceEmbedding::where('student_id',$student->id)->where('pipeline_version','!=','aligned-v2')->exists(),
+                'needs_review' => $count>0 && FaceEmbedding::where('student_id',$student->id)->where('pipeline_version','!=','aligned-v3')->exists(),
             ],
         ]);
     }
@@ -180,7 +185,7 @@ class FaceEmbeddingController extends Controller
         $student = $request->user()->student;
         abort_unless($student, 404);
         $stored = FaceEmbedding::where('student_id', $student->id)->get()->keyBy('pose');
-        if($stored->contains(fn($row)=>$row->pipeline_version!=='aligned-v2'))return response()->json(['code'=>'FACE_PIPELINE_REVIEW_REQUIRED','message'=>'Your previous face registration needs an office review before using the updated scanner.'],409)->header('Cache-Control','no-store');
+        if($stored->contains(fn($row)=>$row->pipeline_version!=='aligned-v3'))return response()->json(['code'=>'FACE_PIPELINE_REVIEW_REQUIRED','message'=>'Your previous face registration needs an office review before using the updated scanner.'],409)->header('Cache-Control','no-store');
         $data = [];
         foreach (['front', 'left', 'right'] as $pose) {
             $vector = $stored->get($pose)?->embedding;
@@ -189,7 +194,7 @@ class FaceEmbeddingController extends Controller
             }
             $data[$pose] = array_map('floatval', $vector);
         }
-        return response()->json(['data' => $data,'pipeline_version'=>'aligned-v2'])->header('Cache-Control', 'private, no-store');
+        return response()->json(['data' => $data,'pipeline_version'=>'aligned-v3'])->header('Cache-Control', 'private, no-store');
     }
 
     // NOTE: the student-facing destroy() was removed on purpose.

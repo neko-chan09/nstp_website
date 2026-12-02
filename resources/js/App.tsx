@@ -1,3 +1,4 @@
+import IdentityReviews from "./pages/shared/IdentityReviews";
 import ClassRecord from "./pages/shared/ClassRecord";
 import ChangeTemporaryPassword from "./pages/auth/ChangeTemporaryPassword";
 // src/App.tsx
@@ -114,6 +115,7 @@ const App: React.FC = () => {
                                     <Routes>
                                         <Route index element={<Dashboard />} />
                                         <Route path="classes/:id/record" element={<ClassRecord/>}/>
+                                        <Route path="students/identity-verification" element={<IdentityReviews/>}/>
                                         <Route
                                             path="superadmin"
                                             element={userRole === "super_admin" ? <SuperAdminDashboard /> : <Navigate to="/admin" replace/>}
@@ -257,6 +259,7 @@ const App: React.FC = () => {
                                             element={<FacultyStudents />}
                                         />
                                         <Route path="classes/:id/record" element={<ClassRecord/>}/>
+                                        <Route path="students/identity-verification" element={<IdentityReviews/>}/>
                                         {/* ===== CLASSES ===== */}
                                         <Route
                                             path="classes"

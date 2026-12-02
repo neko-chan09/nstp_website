@@ -24,6 +24,7 @@ class ClassRecordController extends Controller {
     }
     public function manual(Request $request,int $sessionId,AttendanceLedger $ledger) {
         $session=app(AttendanceAccess::class)->session($request->user(),$sessionId,true);
+        if(is_string($request->input('reason'))) $request->merge(['reason'=>trim($request->input('reason'))]);
         $data=$request->validate(['student_id'=>'required|integer|exists:students,id','status'=>'required|in:present,late,absent,excused','check_in_at'=>'nullable|date','check_out_at'=>'nullable|date|after_or_equal:check_in_at','reason'=>'required|string|min:3|max:500','review_status'=>'sometimes|in:approved,rejected']);
         abort_unless($session->class->allStudentsWithPivot()->where('students.id',$data['student_id'])->exists(),403,'Student is not enrolled in this class.');
         if(in_array($data['status'],['present','late'])) $request->validate(['check_in_at'=>'required|date|before_or_equal:now']);
