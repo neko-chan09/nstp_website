@@ -160,7 +160,8 @@ export default defineConfig({
     },
     server: {
     host: 'localhost',
-    port: 5173,
+    // Not 5173: the SIS's Vite uses that when both run on one computer.
+    port: 5180,
     strictPort: true,
     hmr: { host: 'localhost' },
     watch: {

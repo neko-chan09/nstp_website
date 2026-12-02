@@ -267,6 +267,25 @@ const Login: React.FC = () => {
               </button>
             </form>
 
+            {/* Continue with SIS-OCC: faculty (linked on first use by name, or from Profile -> Security) */}
+            <div className="mt-5">
+              <div className="flex items-center gap-3 text-xs text-slate-400" aria-hidden="true">
+                <span className="h-px flex-1 bg-slate-200" />
+                or
+                <span className="h-px flex-1 bg-slate-200" />
+              </div>
+              <a
+                href={authApi.sisSignInUrl()}
+                className="mt-4 w-full py-3 border border-slate-300 bg-white text-navy-800 rounded-xl font-semibold text-sm hover:bg-slate-50 hover:border-navy-300 transition-colors flex items-center justify-center gap-2"
+              >
+                <i className="fas fa-graduation-cap text-navy-600" aria-hidden="true" />
+                Continue with SIS-OCC
+              </a>
+              <p className="mt-2 text-[11px] text-slate-400 text-center">
+                Faculty: sign in with your SIS-OCC account.
+              </p>
+            </div>
+
             <div className="mt-8 pt-6 border-t border-slate-200 text-center">
               <p className="text-xs text-slate-500 leading-relaxed">
                 <span className="block">

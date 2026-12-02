@@ -100,25 +100,8 @@ class AuthController extends Controller
 
         $token = $user->createToken('auth_token')->plainTextToken;
 
-        return response()->json([
-            'token' => $token,
-            'token_type' => 'Bearer',
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->first_name . ' ' . $user->last_name,
-                'first_name' => $user->first_name,
-                'last_name' => $user->last_name,
-                'email' => $user->email,
-                'role' => $user->role,
-                'student_id' => $user->student_id,
-                'nstp_component' => $user->nstp_component,
-                'profile_photo' => $user->profile_photo,
-                'profile_photo_url' => $user->profile_photo_url,
-                'initials' => $user->initials,
-                'full_name' => $user->full_name,
-                'must_change_password' => (bool) $user->must_change_password,
-            ],
-        ]);
+        // Same shape as signing in with SIS-OCC (SisAuthController::exchange).
+        return response()->json(\App\Http\Responses\LoginResponse::make($user, $token));
     }
 
     /**
@@ -384,6 +367,7 @@ class AuthController extends Controller
                 'full_name' => $user->full_name,
                 'initials' => $user->initials,
                 'is_active' => (bool) $user->is_active,
+                'sis_linked' => $user->sis_linked,
                 'created_at' => $user->created_at,
                 'updated_at' => $user->updated_at,
             ],

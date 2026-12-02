@@ -22,6 +22,8 @@ export interface SelfProfile {
   full_name?: string;
   initials?: string;
   is_active: boolean;
+  /** Whether this account can sign in with SIS-OCC. */
+  sis_linked?: boolean;
   created_at?: string;
   updated_at?: string;
 }

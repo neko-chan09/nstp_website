@@ -35,4 +35,14 @@ return [
         ],
     ],
 
+    'sis' => [
+        'base_url'      => env('SIS_OAUTH_BASE_URL'),
+        'client_id'     => env('SIS_OAUTH_CLIENT_ID'),
+        'client_secret' => env('SIS_OAUTH_CLIENT_SECRET'),
+        'redirect'      => env('SIS_OAUTH_REDIRECT_URI'),
+        'scopes'        => env('SIS_OAUTH_SCOPES', 'profile email enrollment classes'),
+        'roster_scopes' => env('SIS_OAUTH_ROSTER_SCOPES', 'profile email enrollment classes rosters'),
+        'app_return_urls' => array_filter(explode(',', (string) env('SIS_OAUTH_APP_RETURN_URLS', ''))),
+    ],
+
 ];

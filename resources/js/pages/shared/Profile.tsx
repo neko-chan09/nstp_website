@@ -12,12 +12,16 @@ import {
 } from "../hooks/useProfile";
 import RefreshButton from "../components/common/RefreshButton";
 import toast from "react-hot-toast";
+import { secureRequest } from "../../services/secureRequest";
 
 type Tab = "info" | "security";
 
 const Profile: React.FC = () => {
   const { user: authUser } = useAuth();
-  const [tab, setTab] = useState<Tab>("info");
+  // ?tab=security opens Security directly (used after linking SIS-OCC).
+  const [tab, setTab] = useState<Tab>(() =>
+    new URLSearchParams(window.location.search).get("tab") === "security" ? "security" : "info",
+  );
 
   const {
     data: profile,
@@ -608,7 +612,12 @@ const Profile: React.FC = () => {
           )}
 
           {/* SECURITY TAB */}
-          {tab === "security" && <ChangePasswordCard passwordMut={passwordMut} />}
+          {tab === "security" && (
+            <div className="space-y-6">
+              {profile.role === "faculty" && <SisLinkCard linked={!!profile.sis_linked} />}
+              <ChangePasswordCard passwordMut={passwordMut} />
+            </div>
+          )}
         </section>
       </div>
     </div>
@@ -703,6 +712,68 @@ const InfoRow: React.FC<InfoRowProps> = ({
     </div>
   </div>
 );
+
+// ==================================================================
+// SIS-OCC CARD (faculty): link once, then "Continue with SIS-OCC" works
+// on the sign-in page. Linking goes through SIS-OCC's own sign-in.
+// ==================================================================
+const SisLinkCard: React.FC<{ linked: boolean }> = ({ linked }) => {
+  const [busy, setBusy] = useState(false);
+
+  const link = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const { url } = await secureRequest("/auth/sis/link", "POST", { return_to: "/auth/sis/complete?linked=1" });
+      window.location.assign(url);
+    } catch (err: any) {
+      toast.error(err.message || "Couldn’t start linking SIS-OCC");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="bg-white rounded-2xl border border-slate-200 shadow-sm">
+      <header className="px-6 py-4 border-b border-slate-100">
+        <h2 className="text-base font-semibold text-navy-900">Sign in with SIS-OCC</h2>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Use your SIS-OCC account instead of a separate NSTP password
+        </p>
+      </header>
+      <div className="px-6 py-5 flex flex-col xl:flex-row xl:items-center gap-4 justify-between">
+        <div className="flex items-start gap-3 min-w-0">
+          <div
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+              linked ? "bg-emerald-100 text-emerald-600" : "bg-slate-100 text-slate-500"
+            }`}
+          >
+            <i className={`fas ${linked ? "fa-link" : "fa-link-slash"}`} aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <p className={`text-sm font-semibold ${linked ? "text-emerald-800" : "text-navy-900"}`}>
+              {linked ? "Linked" : "Not linked yet"}
+            </p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {linked
+                ? "You can choose “Continue with SIS-OCC” on the sign-in page. Your NSTP password still works too."
+                : "Link it here, or just choose “Continue with SIS-OCC” on the sign-in page. Either way, you only do it once."}
+            </p>
+          </div>
+        </div>
+        {!linked && (
+          <button type="button" onClick={link} disabled={busy} className="btn btn-primary shrink-0 self-start xl:self-auto inline-flex items-center gap-2">
+            {busy ? (
+              <span className="inline-block w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+            ) : (
+              <i className="fas fa-link" aria-hidden="true" />
+            )}
+            Link SIS-OCC
+          </button>
+        )}
+      </div>
+    </section>
+  );
+};
 
 // ==================================================================
 // CHANGE PASSWORD CARD

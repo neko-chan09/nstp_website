@@ -55,6 +55,7 @@ import Profile from "./pages/shared/Profile";
 
 // Auth Pages
 import Login from "./pages/auth/Login";
+import SisComplete from "./pages/auth/SisComplete";
 
 const queryClient = new QueryClient({
     defaultOptions: {
@@ -99,6 +100,8 @@ const App: React.FC = () => {
                     <Route path="/change-temporary-password" element={isAuthenticated?<ChangeTemporaryPassword/>:<Navigate to="/login" replace/>}/>
                     {/* Public Routes */}
                     <Route path="/login" element={<Login />} />
+                    {/* Back from "Continue with SIS-OCC" */}
+                    <Route path="/auth/sis/complete" element={<SisComplete />} />
                     <Route
                         path="/forgot-password"
                         element={<ForgotPassword />}

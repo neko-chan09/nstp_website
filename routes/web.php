@@ -1,6 +1,14 @@
 <?php
 
+use App\Http\Controllers\API\Shared\SisAuthController;
 use Illuminate\Support\Facades\Route;
+
+// "Continue with SIS-OCC": browser steps of the sign-in. Must come before the
+// catch-all below, which would otherwise answer them with the web app.
+Route::prefix('auth/sis')->middleware('throttle:30,1')->group(function () {
+    Route::get('/redirect', [SisAuthController::class, 'redirect'])->name('sis.redirect');
+    Route::get('/callback', [SisAuthController::class, 'callback'])->name('sis.callback');
+});
 
 Route::view('/{any}', 'app')->where('any', '.*');
 

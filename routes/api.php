@@ -75,6 +75,8 @@ use App\Http\Controllers\API\Mobile\Faculty\LearningMaterialController as Facult
 Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:5,1');
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
 Route::post('/admin/login', [AuthController::class, 'adminLogin'])->middleware('throttle:10,1');
+// "Continue with SIS-OCC": the one-time ticket from /auth/sis/callback for a token.
+Route::post('/auth/sis/exchange', [\App\Http\Controllers\API\Shared\SisAuthController::class, 'exchange'])->middleware('throttle:20,1');
 Route::get('/verify-certificate/{number}', [StudentCertificateController::class, 'verify']);
 Route::post('/check-email', [AuthController::class, 'checkEmail']);
 Route::post('/check-contact-number', [AuthController::class, 'checkContactNumber']);
@@ -119,6 +121,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\RequireActiveUser::class
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/change-password', [AuthController::class, 'changePassword']);
     Route::post('/change-password-first-login', [AuthController::class, 'changePasswordFirstLogin']);
+    // Link this account to SIS-OCC (staff do this once, then can sign in with SIS-OCC).
+    Route::post('/auth/sis/link', [\App\Http\Controllers\API\Shared\SisAuthController::class, 'startLink'])->middleware('throttle:10,1');
 
     Route::get('/student/identity-verification', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'mine'])->middleware('student');
     Route::post('/student/identity-verification', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'submit'])->middleware(['student', 'throttle:10,1']);
@@ -502,6 +506,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\RequireActiveUser::class
         // Classes
         Route::get('/classes', [FacultyClassController::class, 'index']);
         Route::post('/classes', [FacultyClassController::class, 'store']);
+        // "Sync classes from SIS-OCC": the teacher's NSTP classes and class lists.
+        Route::post('/sis/sync', [\App\Http\Controllers\API\Shared\SisAuthController::class, 'startSync'])->middleware('throttle:6,1');
         Route::get('/class/{id}', [FacultyClassController::class, 'show']);
         Route::put('/classes/{id}', [FacultyClassController::class, 'update']);
 

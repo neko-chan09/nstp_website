@@ -6,7 +6,8 @@
 // Only variables prefixed with VITE_ are exposed.
 // ------------------------------------------------------------
 interface ImportMetaEnv {
-  readonly VITE_API_URL: string;
+  /** Optional: by default the API is on the same site as the pages. */
+  readonly VITE_API_URL?: string;
   readonly VITE_APP_NAME?: string;
   readonly VITE_APP_ENV?: "local" | "staging" | "production";
   readonly PROD: boolean;

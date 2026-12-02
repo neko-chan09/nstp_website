@@ -32,17 +32,28 @@ class User extends Authenticatable
         'must_change_password',
     ];
 
-    protected $appends = ['profile_photo_url'];
+    protected $appends = ['profile_photo_url', 'sis_linked'];
+
+    /** Whether this account can sign in with SIS-OCC (its SIS-OCC ID stays hidden). */
+    public function getSisLinkedAttribute(): bool
+    {
+        return $this->sis_sub !== null;
+    }
 
     protected $hidden = [
         'password',
         'remember_token',
+        'sis_sub',
+        'sis_refresh_token',
     ];
 
     protected $casts = [
         'email_verified_at' => 'datetime',
         'is_active' => 'boolean',
         'must_change_password' => 'boolean',
+        // "Continue with SIS-OCC" (set only by App\Services\SisOAuth\SisAccountLinker)
+        'sis_linked_at' => 'datetime',
+        'sis_refresh_token' => 'encrypted',
     ];
 
     /**

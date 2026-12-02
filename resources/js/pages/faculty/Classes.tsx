@@ -5,6 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { facultyApi } from "../../services/api";
 import RefreshButton from "../components/common/RefreshButton";
 import { Link, useNavigate } from "react-router-dom";
+import toast from "react-hot-toast";
+import { secureRequest } from "../../services/secureRequest";
+import { sisSyncMessage } from "../../utils/sisSync";
 
 interface ClassGroup {
   id: number;
@@ -44,6 +47,26 @@ const FacultyClasses: React.FC = () => {
     queryFn: () => facultyApi.getClasses(),
     staleTime: 30000,
   });
+
+  // "Sync from SIS-OCC": syncs at once when SIS-OCC already allowed sharing the
+  // class lists; otherwise SIS-OCC asks first and the sync finishes on return.
+  const [syncing, setSyncing] = useState(false);
+  const syncFromSis = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const result = await secureRequest("/faculty/sis/sync", "POST");
+      if (!result.synced) {
+        window.location.assign(result.url);
+        return;
+      }
+      toast.success(sisSyncMessage(result.summary));
+      await refetch();
+    } catch (err: any) {
+      toast.error(err.message || "Couldn’t sync from SIS-OCC");
+    }
+    setSyncing(false);
+  };
 
   const filteredClasses = useMemo(() => {
     let list = classes;
@@ -135,12 +158,24 @@ const FacultyClasses: React.FC = () => {
             Classes you are assigned to teach
           </p>
         </div>
-        <RefreshButton
-          onRefresh={refetch}
-          isLoading={isRefreshing}
-          label=""
-          className="btn-sm"
-        />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm inline-flex items-center gap-2"
+            onClick={syncFromSis}
+            disabled={syncing}
+            title="Bring in your NSTP classes and class lists from SIS-OCC"
+          >
+            <i className={`fas ${syncing ? "fa-spinner fa-spin" : "fa-arrows-rotate"}`} aria-hidden="true" />
+            {syncing ? "Syncing…" : "Sync from SIS-OCC"}
+          </button>
+          <RefreshButton
+            onRefresh={refetch}
+            isLoading={isRefreshing}
+            label=""
+            className="btn-sm"
+          />
+        </div>
       </div>
 
       {/* ============================================================ */}
@@ -271,9 +306,15 @@ const FacultyClasses: React.FC = () => {
               : "No classes match your filters"}
           </p>
           {classes.length === 0 ? (
-            <p className="text-sm text-slate-400 mt-1">
-              Classes will appear here once you are assigned as an instructor
-            </p>
+            <>
+              <p className="text-sm text-slate-400 mt-1">
+                Bring in your NSTP classes and their students from SIS-OCC.
+              </p>
+              <button type="button" className="btn btn-primary mt-4 inline-flex items-center gap-2" onClick={syncFromSis} disabled={syncing}>
+                <i className={`fas ${syncing ? "fa-spinner fa-spin" : "fa-arrows-rotate"}`} aria-hidden="true" />
+                {syncing ? "Syncing…" : "Sync from SIS-OCC"}
+              </button>
+            </>
           ) : (
             <button
               className="btn btn-secondary mt-4"
