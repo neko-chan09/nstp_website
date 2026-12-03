@@ -15511,9 +15511,6 @@ function ManualAttendanceModal({ session, student, log: log2, status, onClose, o
     if (value === "absent" || value === "excused") {
       setTimeIn("");
       setTimeOut("");
-    } else {
-      if (!timeIn && sessionStart) setTimeIn(phtInput(sessionStart));
-      if (!timeOut && sessionEnd) setTimeOut(phtInput(sessionEnd));
     }
   };
   const save = async (e2) => {
@@ -52050,4 +52047,4 @@ startSyncEngine();
 ReactDOM.createRoot(document.getElementById("root")).render(
   /* @__PURE__ */ jsxRuntimeExports.jsx(React.StrictMode, { children: /* @__PURE__ */ jsxRuntimeExports.jsx(App, {}) })
 );
-//# sourceMappingURL=main-iibDe3X_.js.map
+//# sourceMappingURL=main-Lh_HK8JB.js.map

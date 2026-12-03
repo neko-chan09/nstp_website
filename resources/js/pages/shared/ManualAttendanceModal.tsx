@@ -71,10 +71,6 @@ export default function ManualAttendanceModal({ session, student, log, status, o
     if (value === "absent" || value === "excused") {
       setTimeIn("");
       setTimeOut("");
-    } else {
-      // Present or late without times yet: start from the session's own times.
-      if (!timeIn && sessionStart) setTimeIn(phtInput(sessionStart));
-      if (!timeOut && sessionEnd) setTimeOut(phtInput(sessionEnd));
     }
   };
 
