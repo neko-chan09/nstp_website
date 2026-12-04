@@ -9,6 +9,7 @@ use Laravel\Sanctum\Sanctum;
 
 class IdentityVerificationTest extends ProjectReviewRegressionTest
 {
+    use \Tests\Concerns\UsesCombinedRegistration;
     protected function setUp(): void {
         parent::setUp();
         (require database_path('migrations/2026_11_27_000001_version_face_capture_pipeline.php'))->up();(require database_path('migrations/2026_12_02_000002_add_face_registration_reviews.php'))->up();
@@ -85,14 +86,15 @@ class IdentityVerificationTest extends ProjectReviewRegressionTest
         $this->getJson('/api/identity-verifications?status=pending')->assertOk()->assertJsonPath('meta.total',1)->assertJsonPath('data.0.student.student_id',$student->student->student_id);
         $this->postJson('/api/identity-verifications/'.$row->id.'/review',$this->review($row))->assertOk()->assertJsonPath('data.status','approved')->assertJsonPath('data.version',2);
         $this->assertDatabaseHas('audit_events',['event'=>'identity.approved','actor_id'=>$faculty->id,'subject_id'=>$row->id]);
-        Sanctum::actingAs($student);$this->postJson('/api/student/face-embeddings',$this->poses())->assertOk();$this->assertSame(3,FaceEmbedding::count());
+        Sanctum::actingAs($student);$this->postJson('/api/student/face-embeddings',$this->poses())->assertForbidden()->assertJsonPath('code','REGISTRATION_APPROVAL_REQUIRED');
+        $this->approveCombinedRegistration($student,$this->poses()['embeddings']);$this->assertSame(3,FaceEmbedding::count());
     }
 
     public function test_direct_api_cannot_register_face_without_approved_identity(): void {
         $student=$this->account();Sanctum::actingAs($student);
-        $this->postJson('/api/student/face-embeddings',$this->poses())->assertForbidden()->assertJsonPath('code','IDENTITY_APPROVAL_REQUIRED');
+        $this->postJson('/api/student/face-embeddings',$this->poses())->assertForbidden()->assertJsonPath('code','REGISTRATION_APPROVAL_REQUIRED');
         $this->requestFor($student);
-        $this->postJson('/api/student/face-embeddings',$this->poses())->assertForbidden()->assertJsonPath('identity_status','pending');
+        $this->postJson('/api/student/face-embeddings',$this->poses())->assertForbidden()->assertJsonPath('code','REGISTRATION_APPROVAL_REQUIRED');
         $this->assertSame(0,FaceEmbedding::count());
     }
 
@@ -148,8 +150,8 @@ class IdentityVerificationTest extends ProjectReviewRegressionTest
     public function test_identity_approval_cannot_bypass_duplicate_face_check(): void {
         $first=$this->account();$second=$this->account();
         foreach([$first,$second] as $student) $this->requestFor($student)->update(['status'=>'approved']);
-        Sanctum::actingAs($first);$this->postJson('/api/student/face-embeddings',$this->poses())->assertOk();
-        Sanctum::actingAs($second);$this->postJson('/api/student/face-embeddings',$this->poses())->assertConflict()->assertJsonPath('code','FACE_ALREADY_LINKED');
+        $this->approveCombinedRegistration($first,$this->poses()['embeddings']);
+        Sanctum::actingAs($second);$this->post('/api/student/registration-request',$this->combinedPayload($this->poses()['embeddings']),['Accept'=>'application/json'])->assertConflict();
         $this->assertSame(3,FaceEmbedding::count());$this->assertSame(0,FaceEmbedding::where('student_id',$second->student->id)->count());
     }
 }

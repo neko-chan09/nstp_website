@@ -14359,6 +14359,389 @@ function FaceRegistrationReviews() {
     ] }) })
   ] });
 }
+class RegistrationRequestError extends Error {
+  constructor(message, status = 0) {
+    super(message);
+    this.status = status;
+    this.name = "RegistrationRequestError";
+  }
+  status;
+}
+const registrationMethodLabel = (method) => ({ student_id: "School ID", valid_id: "Other valid ID", faculty_attestation: "No ID · in-person verification" })[method];
+const registrationStatusLabel = (status) => ({ pending: "Pending approval", approved: "Approved", changes_requested: "Changes requested", rejected: "Rejected" })[status];
+function registrationHasCompleteEvidence(row) {
+  return ["front", "left", "right"].every((p2) => row.face_poses.includes(p2)) && (row.method === "faculty_attestation" || row.has_document);
+}
+function validRow(row) {
+  return !!row && Number.isInteger(row.id) && row.id > 0 && Number.isInteger(row.version) && row.version >= 1 && ["pending", "approved", "changes_requested", "rejected"].includes(row.status) && ["student_id", "valid_id", "faculty_attestation"].includes(row.method) && typeof row.has_document === "boolean" && Array.isArray(row.face_poses) && row.face_poses.every((p2) => ["front", "left", "right"].includes(String(p2))) && typeof row.can_approve_in_person === "boolean" && Number.isInteger(row.student?.id) && row.student.id > 0 && typeof row.student.student_id === "string" && typeof row.student.full_name === "string";
+}
+async function request$1(path, options = {}, media) {
+  const token = getToken$1(), owner = getCurrentUserId();
+  if (!token || !owner) throw new RegistrationRequestError("Sign in again to review registration requests.", 401);
+  const same = () => getToken$1() === token && getCurrentUserId() === owner, controller = new AbortController(), abort = () => controller.abort();
+  options.signal?.addEventListener("abort", abort, { once: true });
+  if (options.signal?.aborted) controller.abort();
+  const timer = setTimeout(abort, 2e4);
+  try {
+    let response;
+    try {
+      response = await fetch(`${API_URL}${path}`, { ...options, signal: controller.signal, cache: "no-store", headers: { Accept: media ? "image/jpeg, image/png, application/pdf" : "application/json", Authorization: `Bearer ${token}`, ...options.headers } });
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      throw new RegistrationRequestError("Could not reach the registration service. Refresh before retrying; a previous review may already have been saved.");
+    }
+    if (!same()) throw new RegistrationRequestError("Account changed. Reopen registration requests on the correct account.");
+    if (!response.ok) {
+      const body2 = await response.json().catch(() => ({}));
+      if (!same()) throw new RegistrationRequestError("Account changed. Reopen registration requests on the correct account.");
+      throw new RegistrationRequestError(Object.values(body2.errors ?? {}).flat().join(" ") || body2.message || "Could not complete this registration request.", response.status);
+    }
+    if (media) {
+      const blob = await response.blob();
+      if (!same()) throw new RegistrationRequestError("Account changed. Reopen registration requests on the correct account.");
+      const type = blob.type.split(";")[0], allowed = media === "document" ? ["image/jpeg", "image/png", "application/pdf"] : ["image/jpeg", "image/png"];
+      if (!allowed.includes(type)) throw new RegistrationRequestError("The submitted file cannot be previewed. Ask the student to submit a supported image.");
+      return blob;
+    }
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      throw new RegistrationRequestError("The registration response could not be read. Refresh and try again.");
+    }
+    if (!same()) throw new RegistrationRequestError("Account changed. Reopen registration requests on the correct account.");
+    return body;
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", abort);
+  }
+}
+async function listRegistrationRequests(status, search, page, signal) {
+  const params = new URLSearchParams({ search: search.trim(), page: String(Math.max(1, Math.floor(page))), per_page: "20" });
+  if (status !== "all") params.set("status", status);
+  const body = await request$1(`/registration-requests?${params}`, { signal });
+  if (!Array.isArray(body.data) || !body.data.every(validRow) || !body.meta || ![body.meta.current_page, body.meta.last_page, body.meta.total].every(Number.isInteger)) throw new RegistrationRequestError("The registration list could not be read. Refresh and try again.");
+  return body;
+}
+async function registrationRequestMedia(id, kind, signal) {
+  if (!Number.isInteger(id) || id < 1 || !["document", "front", "left", "right"].includes(kind)) throw new RegistrationRequestError("Choose a valid registration preview.");
+  return request$1(`/registration-requests/${id}/media/${kind}`, { signal }, kind);
+}
+async function reviewRegistrationRequest(row, decision, reason, identityConfirmed, inPersonConfirmed, signal) {
+  if (!validRow(row) || row.status !== "pending") throw new RegistrationRequestError("This request changed or was already reviewed. Refresh before deciding.", 409);
+  if (!["approved", "changes_requested", "rejected"].includes(decision)) throw new RegistrationRequestError("Choose a valid review decision.");
+  if (reason.trim().length < 3 || reason.trim().length > 500) throw new RegistrationRequestError("Enter a review note between 3 and 500 characters.");
+  if (decision === "approved") {
+    if (!registrationHasCompleteEvidence(row)) throw new RegistrationRequestError("A complete ID/verification option and three face captures are required for approval.");
+    if (!identityConfirmed) throw new RegistrationRequestError("Confirm that the submitted face belongs to this student.");
+    if (row.method === "faculty_attestation" && (!row.can_approve_in_person || !inPersonConfirmed)) throw new RegistrationRequestError("The assigned instructor must verify this student in person before approval.");
+  }
+  return request$1(`/registration-requests/${row.id}/review`, { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: row.version, decision, reason: reason.trim(), identity_confirmed: identityConfirmed, in_person_confirmed: inPersonConfirmed }) });
+}
+const poses = ["front", "left", "right"];
+const dateLabel = (value) => {
+  const d2 = value ? new Date(value) : null;
+  return d2 && !Number.isNaN(d2.getTime()) ? d2.toLocaleString("en-PH", { timeZone: "Asia/Manila" }) : "Not available";
+};
+const pill = (status) => status === "approved" ? "bg-emerald-50 text-emerald-800" : status === "pending" ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-800";
+function RegistrationRequests() {
+  const { user } = useAuth();
+  const [params] = useSearchParams();
+  const initial = params.get("search") ?? "";
+  const owner = user?.id == null ? "" : `${user.id}:${user.role}`, ownerRef = reactExports.useRef(owner);
+  ownerRef.current = owner;
+  const allowed = ["faculty", "admin", "super_admin"].includes(user?.role);
+  const [status, setStatus] = reactExports.useState("pending"), [search, setSearch] = reactExports.useState(initial), [debounced, setDebounced] = reactExports.useState(initial.trim()), [page, setPage] = reactExports.useState(1);
+  const [selection, setSelection] = reactExports.useState(null);
+  const selected = selection?.owner === owner ? selection.row : null;
+  const [reason, setReason] = reactExports.useState(""), [confirmed, setConfirmed] = reactExports.useState(false), [inPerson, setInPerson] = reactExports.useState(false), [busy, setBusy] = reactExports.useState(false), [error, setError] = reactExports.useState(""), [message, setMessage] = reactExports.useState("");
+  const [previews, setPreviews] = reactExports.useState([]), [loadingMedia, setLoadingMedia] = reactExports.useState(false), [mediaError, setMediaError] = reactExports.useState("");
+  const generation = reactExports.useRef(0), mediaJob = reactExports.useRef(null), reviewJob = reactExports.useRef(null), urls = reactExports.useRef(/* @__PURE__ */ new Set());
+  function revoke() {
+    urls.current.forEach((url) => URL.revokeObjectURL(url));
+    urls.current.clear();
+  }
+  function resetMedia() {
+    mediaJob.current?.abort();
+    mediaJob.current = null;
+    revoke();
+    setPreviews([]);
+    setLoadingMedia(false);
+    setMediaError("");
+  }
+  reactExports.useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebounced(search.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  reactExports.useEffect(() => {
+    setSearch(initial);
+    setPage(1);
+  }, [initial]);
+  reactExports.useEffect(() => {
+    generation.current++;
+    reviewJob.current?.abort();
+    reviewJob.current = null;
+    resetMedia();
+    setSelection(null);
+    setBusy(false);
+    setError("");
+    setMessage("");
+    setPage(1);
+  }, [owner]);
+  reactExports.useEffect(() => () => {
+    generation.current++;
+    mediaJob.current?.abort();
+    reviewJob.current?.abort();
+    revoke();
+  }, []);
+  const query = useQuery({ queryKey: ["registration-requests", owner, status, debounced, page], queryFn: ({ signal }) => listRegistrationRequests(status, debounced, page, signal), enabled: allowed && !!owner, refetchInterval: 3e4, retry: false, gcTime: 0 });
+  async function loadMedia(row) {
+    mediaJob.current?.abort();
+    revoke();
+    setPreviews([]);
+    setMediaError("");
+    setLoadingMedia(true);
+    const currentGeneration = generation.current, expectedOwner = ownerRef.current, controller = new AbortController();
+    mediaJob.current = controller;
+    const kinds = [...row.has_document ? ["document"] : [], ...poses.filter((p2) => row.face_poses.includes(p2))];
+    try {
+      const results = await Promise.allSettled(kinds.map(async (kind) => ({ kind, blob: await registrationRequestMedia(row.id, kind, controller.signal) })));
+      if (controller.signal.aborted || currentGeneration !== generation.current || expectedOwner !== ownerRef.current) return;
+      const fresh = [];
+      let failures = 0;
+      for (const result of results) {
+        if (result.status === "rejected") {
+          failures++;
+          continue;
+        }
+        const url = URL.createObjectURL(result.value.blob);
+        urls.current.add(url);
+        fresh.push({ kind: result.value.kind, url, type: result.value.blob.type.split(";")[0] });
+      }
+      setPreviews(fresh);
+      if (failures) setMediaError("Some private images could not be loaded. Retry before approving this request.");
+    } catch (e2) {
+      if (!controller.signal.aborted && currentGeneration === generation.current) setMediaError(e2.message || "Could not load submitted images.");
+    } finally {
+      if (mediaJob.current === controller) {
+        mediaJob.current = null;
+        setLoadingMedia(false);
+      }
+    }
+  }
+  function open(row) {
+    if (reviewJob.current) return;
+    generation.current++;
+    resetMedia();
+    setSelection({ owner, row });
+    setReason("");
+    setConfirmed(false);
+    setInPerson(false);
+    setError("");
+    setMessage("");
+    void loadMedia(row);
+  }
+  function close() {
+    if (reviewJob.current) return;
+    generation.current++;
+    resetMedia();
+    setSelection(null);
+    setError("");
+  }
+  reactExports.useEffect(() => {
+    if (!selected) return;
+    const handler = (e2) => {
+      if (e2.key === "Escape" && !reviewJob.current) close();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [selected?.id]);
+  async function decide(decision) {
+    if (!selected || reviewJob.current || !allowed) return;
+    const expectedOwner = ownerRef.current, token = getToken$1(), userId = getCurrentUserId(), currentGeneration = generation.current, controller = new AbortController();
+    reviewJob.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      await reviewRegistrationRequest(selected, decision, reason, confirmed, inPerson, controller.signal);
+      if (controller.signal.aborted || generation.current !== currentGeneration || ownerRef.current !== expectedOwner || getToken$1() !== token || getCurrentUserId() !== userId) return;
+      resetMedia();
+      setSelection(null);
+      setMessage(decision === "approved" ? "Registration approved. This student can download approved face data while online." : decision === "changes_requested" ? "Changes requested. The student can read your note and submit corrected evidence." : "Registration rejected. No face template was released.");
+      await query.refetch();
+    } catch (e2) {
+      if (controller.signal.aborted || generation.current !== currentGeneration || ownerRef.current !== expectedOwner) return;
+      if (e2 instanceof RegistrationRequestError && e2.status === 409) {
+        generation.current++;
+        resetMedia();
+        setSelection(null);
+        setError(`${e2.message} The list was refreshed. Open the request again before deciding.`);
+        await query.refetch();
+      } else setError(e2.message || "Could not save the review. Refresh before retrying.");
+    } finally {
+      if (reviewJob.current === controller) {
+        reviewJob.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  if (!allowed) return /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "rounded-lg bg-red-50 text-red-800 p-4", children: "Your account cannot review registration requests." });
+  const rows = query.data?.data ?? [], pending = selected?.status === "pending", document2 = previews.find((p2) => p2.kind === "document");
+  const evidenceReady = !!selected && registrationHasCompleteEvidence(selected) && poses.every((p2) => previews.some((image) => image.kind === p2)) && (selected.method === "faculty_attestation" || !!document2);
+  const canApprove = pending && confirmed && reason.trim().length >= 3 && evidenceReady && !loadingMedia && (selected?.method !== "faculty_attestation" || selected.can_approve_in_person && inPerson);
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-5", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("header", { children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { className: "text-2xl font-bold text-slate-900", children: "Registration requests" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "mt-1 text-slate-600", children: [
+        "Review each student's ID and face captures together. ",
+        user?.role === "faculty" ? "Only students in your active assigned classes are shown." : "Administrators can review all requests. No-ID approval requires the assigned instructor’s in-person verification."
+      ] })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-xl border bg-amber-50 text-amber-900 p-4", children: "Face attendance stays locked until approval. The student must connect online to download approved face data before offline attendance." }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-white border rounded-xl p-4 flex flex-wrap items-end gap-3", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "flex-1 min-w-0", children: [
+        "Search student",
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { className: "input w-full mt-1", placeholder: "Name or student ID", value: search, disabled: busy, onChange: (e2) => setSearch(e2.target.value) })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
+        "Status",
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { className: "input block mt-1", value: status, disabled: busy, onChange: (e2) => {
+          setStatus(e2.target.value);
+          setPage(1);
+        }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "pending", children: "Pending approval" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "approved", children: "Approved" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "changes_requested", children: "Changes requested" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "rejected", children: "Rejected" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "all", children: "All requests" })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy || query.isFetching, onClick: () => query.refetch(), children: query.isFetching ? "Refreshing…" : "Refresh" })
+    ] }),
+    message && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "status", className: "rounded-lg bg-emerald-50 text-emerald-800 p-3", children: message }),
+    !selected && error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "rounded-lg bg-red-50 text-red-800 p-3", children: error }),
+    query.error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "rounded-lg bg-red-50 text-red-800 p-3", children: query.error.message }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-white border rounded-xl overflow-x-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "w-full text-left", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { className: "bg-slate-900 text-white", children: /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: ["Student", "Student ID / class", "Verification", "Status", "Submitted (PHT)", "Action"].map((text) => /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "p-3", children: text }, text)) }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("tbody", { children: [
+        query.isLoading ? /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 6, className: "p-6", children: "Loading registration requests…" }) }) : rows.map((row) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { className: "border-b", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3 font-medium", children: row.student.full_name }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { className: "p-3", children: [
+            row.student.student_id,
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-sm text-slate-500", children: [
+              row.student.section || "No section",
+              " · ",
+              row.student.course || "Course not provided"
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { className: "p-3", children: [
+            registrationMethodLabel(row.method),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-sm text-slate-500", children: [
+              row.face_poses.length,
+              " of 3 face captures"
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3", children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `inline-block rounded-full px-3 py-1 text-sm ${pill(row.status)}`, children: registrationStatusLabel(row.status) }) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3 text-sm", children: dateLabel(row.submitted_at) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "p-3", children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy, onClick: () => open(row), children: row.status === "pending" ? "Review request" : "View decision" }) })
+        ] }, row.id)),
+        !query.isLoading && !rows.length && !query.error && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 6, className: "p-6 text-slate-600", children: "No registration requests match these filters." }) })
+      ] })
+    ] }) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-3 justify-between items-center", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+        query.data?.meta.total ?? 0,
+        " requests · Page ",
+        query.data?.meta.current_page ?? page,
+        " of ",
+        query.data?.meta.last_page ?? 1
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy || page <= 1 || query.isFetching, onClick: () => setPage((p2) => p2 - 1), children: "Previous" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy || !query.data || page >= query.data.meta.last_page || query.isFetching, onClick: () => setPage((p2) => p2 + 1), children: "Next" })
+      ] })
+    ] }),
+    selected && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "fixed inset-0 z-50 bg-black/50 p-4 flex items-center justify-center", role: "dialog", "aria-modal": "true", "aria-labelledby": "registration-request-title", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "bg-white rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto p-5 space-y-5", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("header", { className: "flex items-start justify-between gap-4", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-xl font-bold", id: "registration-request-title", children: selected.student.full_name }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { children: [
+            selected.student.student_id,
+            " · ",
+            selected.student.section || "No section",
+            " · ",
+            registrationStatusLabel(selected.status)
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", type: "button", disabled: busy, onClick: close, children: "Close" })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-lg bg-slate-50 p-3 text-sm", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { children: [
+          registrationMethodLabel(selected.method),
+          " · Submitted: ",
+          dateLabel(selected.submitted_at),
+          " PHT"
+        ] }),
+        selected.note && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "mt-2", children: [
+          "Student note: ",
+          selected.note
+        ] })
+      ] }),
+      selected.method === "faculty_attestation" ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-lg bg-amber-50 text-amber-900 p-3", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "font-semibold", children: "No ID provided" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: "The assigned instructor must meet this student and verify their identity against the class roster." }),
+        !selected.can_approve_in_person && pending && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-2 font-medium", children: "You are not the assigned instructor. You can request changes or reject; only the assigned instructor can approve this in-person request." })
+      ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "font-semibold", children: "Submitted ID" }),
+        document2 ? document2.type === "application/pdf" ? /* @__PURE__ */ jsxRuntimeExports.jsx("iframe", { title: "Private submitted identity document", className: "w-full h-80 border rounded-lg", src: document2.url }) : /* @__PURE__ */ jsxRuntimeExports.jsx("img", { src: document2.url, alt: "Submitted identity document for this registration", className: "w-full max-h-80 object-contain border rounded-lg bg-slate-50" }) : /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "rounded-lg bg-slate-50 p-4 text-slate-600", children: loadingMedia ? "Loading private identity document…" : "Identity document is unavailable. Retry or request a clearer ID." })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "font-semibold", children: "Submitted face captures" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-1 sm:grid-cols-3 gap-3", children: poses.map((pose) => {
+          const image = previews.find((p2) => p2.kind === pose);
+          return /* @__PURE__ */ jsxRuntimeExports.jsxs("figure", { className: "space-y-2", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-lg border bg-slate-50 aspect-square flex items-center justify-center overflow-hidden", children: image ? /* @__PURE__ */ jsxRuntimeExports.jsx("img", { src: image.url, className: "w-full h-full object-contain", alt: `${pose[0].toUpperCase() + pose.slice(1)} face capture submitted by this student` }) : /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm text-slate-600 p-4", children: loadingMedia ? "Loading private capture…" : "Capture unavailable" }) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("figcaption", { className: "capitalize text-center text-sm text-slate-600", children: pose })
+          ] }, pose);
+        }) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-slate-500", children: "Compare the same student's face across all three captures and their ID or in-person check." })
+      ] }),
+      (loadingMedia || mediaError) && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: mediaError ? "alert" : "status", className: `rounded-lg p-3 ${mediaError ? "bg-red-50 text-red-800" : "bg-slate-50 text-slate-600"}`, children: loadingMedia ? "Loading protected images…" : mediaError }),
+      !loadingMedia && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", type: "button", disabled: busy, onClick: () => void loadMedia(selected), children: "Reload private images" }),
+      pending ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "flex items-start gap-2", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "checkbox", className: "mt-1", disabled: busy, checked: confirmed, onChange: (e2) => setConfirmed(e2.target.checked) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: selected.method === "faculty_attestation" ? "I confirmed that the submitted face captures belong to this student." : "I checked that the ID name and photo match this student and their submitted face captures." })
+        ] }),
+        selected.method === "faculty_attestation" && /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "flex items-start gap-2", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "checkbox", className: "mt-1", disabled: busy || !selected.can_approve_in_person, checked: inPerson, onChange: (e2) => setInPerson(e2.target.checked) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "I am the assigned instructor and verified this student in person." })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block", children: [
+          "Review note",
+          /* @__PURE__ */ jsxRuntimeExports.jsx("textarea", { className: "input block w-full mt-1", rows: 3, minLength: 3, maxLength: 500, value: reason, disabled: busy, onChange: (e2) => setReason(e2.target.value), placeholder: "Record what you verified, or what the student must correct." })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-3", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-primary", disabled: busy || !canApprove, onClick: () => void decide("approved"), children: busy ? "Saving review…" : "Approve registration" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy || reason.trim().length < 3, onClick: () => void decide("changes_requested"), children: "Request changes" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn btn-secondary", disabled: busy || reason.trim().length < 3, onClick: () => void decide("rejected"), children: "Reject request" })
+        ] })
+      ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-lg bg-slate-50 p-3", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "font-medium", children: registrationStatusLabel(selected.status) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: selected.review_notes || "No review note provided." }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-sm text-slate-500 mt-1", children: [
+          "Reviewed: ",
+          dateLabel(selected.reviewed_at),
+          " PHT"
+        ] })
+      ] }),
+      error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "rounded-lg bg-red-50 text-red-800 p-3", children: error })
+    ] }) })
+  ] });
+}
 const identityMethodLabel = (method) => ({ student_id: "Student ID", valid_id: "Other valid ID", faculty_attestation: "No ID · verify in person" })[method] || method;
 async function identityResponse(path, options = {}, asDocument = false) {
   const token = getToken$1();
@@ -17374,6 +17757,12 @@ const Sidebar = ({
           badge: 3,
           badgeType: "danger",
           roles: ["super_admin"]
+        },
+        {
+          label: "Registration Requests",
+          icon: "fa-user-shield",
+          path: userRole === "faculty" ? "/faculty/students/registration-requests" : "/admin/students/registration-requests",
+          roles: ["super_admin", "admin", "faculty"]
         },
         {
           label: "Identity Verification",
@@ -51639,6 +52028,7 @@ const App = () => {
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { index: true, element: /* @__PURE__ */ jsxRuntimeExports.jsx(Dashboard, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "classes/:id/record", element: /* @__PURE__ */ jsxRuntimeExports.jsx(ClassRecord, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/identity-verification", element: /* @__PURE__ */ jsxRuntimeExports.jsx(IdentityReviews, {}) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/registration-requests", element: /* @__PURE__ */ jsxRuntimeExports.jsx(RegistrationRequests, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/face-registrations", element: /* @__PURE__ */ jsxRuntimeExports.jsx(FaceRegistrationReviews, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               Route,
@@ -51856,6 +52246,7 @@ const App = () => {
             ),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "classes/:id/record", element: /* @__PURE__ */ jsxRuntimeExports.jsx(ClassRecord, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/identity-verification", element: /* @__PURE__ */ jsxRuntimeExports.jsx(IdentityReviews, {}) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/registration-requests", element: /* @__PURE__ */ jsxRuntimeExports.jsx(RegistrationRequests, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(Route, { path: "students/face-registrations", element: /* @__PURE__ */ jsxRuntimeExports.jsx(FaceRegistrationReviews, {}) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               Route,
@@ -52047,4 +52438,4 @@ startSyncEngine();
 ReactDOM.createRoot(document.getElementById("root")).render(
   /* @__PURE__ */ jsxRuntimeExports.jsx(React.StrictMode, { children: /* @__PURE__ */ jsxRuntimeExports.jsx(App, {}) })
 );
-//# sourceMappingURL=main-Lh_HK8JB.js.map
+//# sourceMappingURL=main-CDLP0Ykz.js.map

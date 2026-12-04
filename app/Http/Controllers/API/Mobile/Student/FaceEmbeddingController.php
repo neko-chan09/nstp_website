@@ -131,36 +131,11 @@ class FaceEmbeddingController extends Controller
                     return;
                 }
 
-                // Approval is checked under the student/request locks in this same transaction.
-                app(\App\Services\IdentityApproval::class)->requireApproved($student);
-
-                $poses=[];
-                foreach (['front','left','right'] as $pose) $poses[$pose]=$this->matching->l2Normalize(array_map('floatval',$request->input("embeddings.{$pose}")));
-                $comparisonStarted = hrtime(true);
-                try { $duplicate = $unique->linkedToAnother($student->id,$poses); }
-                finally { $timings['comparison_ms'] = round((hrtime(true) - $comparisonStarted) / 1e6, 2); }
-                $coverage = $unique->coverage($student->id);
-                if($duplicate) {
-                    throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['success'=>false,'code'=>'FACE_ALREADY_LINKED','message'=>'This face may already be linked to another student account. Please ask the NSTP office to review your registration.'],409));
-                }
-                $saveStarted = hrtime(true);
-                foreach (['front', 'left', 'right'] as $pose) {
-                    $raw = $request->input("embeddings.{$pose}");
-                    $normalized = $this->matching->l2Normalize(
-                        array_map('floatval', $raw)
-                    );
-
-                    FaceEmbedding::create([
-                        'pipeline_version' => 'aligned-v3',
-                        'registration_status' => 'active',
-                        'student_id' => $student->id,
-                        'pose' => $pose,
-                        'embedding' => $normalized,
-                        'confidence' => 1.0,
-                    ]);
-                }
-                $student->increment('face_registration_version');
-                $timings['save_ms'] = round((hrtime(true) - $saveStarted) / 1e6, 2);
+                // An old client or a separately approved ID cannot bypass combined review.
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                    'success'=>false,'code'=>'REGISTRATION_APPROVAL_REQUIRED',
+                    'message'=>'Update the app and submit your ID and three face captures together for faculty approval. Face registration is activated only after that request is approved.',
+                ],403));
             });
         } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
             throw $e;
@@ -224,20 +199,21 @@ class FaceEmbeddingController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
-                'has_face' => $count >= 3,
+                'has_face' => app(\App\Services\CombinedRegistration::class)->activeFor($student),
                 'registered_at' => $latest?->updated_at?->toIso8601String(),
                 'poses_count' => $count,
                 'pipeline_version' => $latest?->pipeline_version ?? 'legacy',
                 'needs_review' => $count>0 && !app(\App\Services\FaceRegistrationReview::class)->validCurrent($rows),
                 'version' => (int) $student->face_registration_version,
             ],
-        ]);
+        ])->header('Cache-Control','private, no-store');
     }
 
     public function template(Request $request)
     {
         $student = $request->user()->student;
         abort_unless($student, 404);
+        if(!app(\App\Services\CombinedRegistration::class)->approvalCurrent($student))return response()->json(['code'=>'REGISTRATION_APPROVAL_REQUIRED','message'=>'Your combined identity and face request must be approved before this account can download a face template.'],403)->header('Cache-Control','private, no-store');
         $stored = FaceEmbedding::where('student_id', $student->id)->get()->keyBy('pose');
         if($stored->contains(fn($row)=>$row->pipeline_version!=='aligned-v3' || $row->registration_status !== 'active'))return response()->json(['code'=>'FACE_PIPELINE_REVIEW_REQUIRED','message'=>'Your previous face registration needs an office review before using the updated scanner.'],409)->header('Cache-Control','no-store');
         $data = [];

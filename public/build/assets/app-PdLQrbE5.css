@@ -1517,6 +1517,10 @@
     display: table-row;
   }
 
+  .aspect-square {
+    aspect-ratio: 1;
+  }
+
   .h-0\.5 {
     height: calc(var(--spacing) * .5);
   }
@@ -1585,6 +1589,10 @@
     height: calc(var(--spacing) * 40);
   }
 
+  .h-80 {
+    height: calc(var(--spacing) * 80);
+  }
+
   .h-96 {
     height: calc(var(--spacing) * 96);
   }
@@ -1643,6 +1651,10 @@
 
   .max-h-72 {
     max-height: calc(var(--spacing) * 72);
+  }
+
+  .max-h-80 {
+    max-height: calc(var(--spacing) * 80);
   }
 
   .max-h-96 {

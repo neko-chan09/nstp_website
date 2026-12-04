@@ -2,10 +2,10 @@
 
 namespace App\Services;
 
-use App\Models\{FaceEmbedding, FaceRegistrationEvent, Student, User};
+use App\Models\{FaceEmbedding, FaceRegistrationEvent, RegistrationRequest, Student, User};
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\{DB,Schema};
 use Illuminate\Validation\ValidationException;
 
 class FaceRegistrationReview
@@ -63,6 +63,7 @@ class FaceRegistrationReview
             $rows = FaceEmbedding::where('student_id', $locked->id)->lockForUpdate()->get();
             abort_if($rows->isEmpty(), 409, 'There is no current face registration to review.');
             if ($input['action'] === 'approve') {
+                if(Schema::hasTable('registration_requests')&&RegistrationRequest::where('student_id',$locked->id)->exists())abort(409,'This student uses combined identity and face registration. Review the request in Registration Requests; this legacy approval cannot change it.');
                 if (!$this->validCurrent($rows, false)) throw ValidationException::withMessages(['action' => 'Older or incomplete registrations require supervised re-enrollment. They cannot be approved as a current template.']);
                 app(IdentityApproval::class)->requireApproved($locked);
                 $poses = $rows->mapWithKeys(fn ($row) => [$row->pose => $row->embedding])->all();

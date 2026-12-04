@@ -72,6 +72,7 @@ class FaceMatchingService
     public function matchForStudent(Student $student, array $liveEmbedding, string $pipelineVersion = 'legacy'): array
     {
         if (!self::validVector($liveEmbedding)) throw new \InvalidArgumentException('Invalid live face embedding.');
+        if(!app(CombinedRegistration::class)->approvalCurrent($student))throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['match'=>false,'code'=>'REGISTRATION_APPROVAL_REQUIRED','message'=>'Your identity and face registration request must be approved before attendance can be verified.'],403));
         $threshold = (float) config('face.attendance_match_threshold', .75);
         if (!is_finite($threshold) || $threshold < .75 || $threshold > 1) throw new \RuntimeException('Attendance face threshold must be between 0.75 and 1. Calibrate before changing it.');
         $stored = FaceEmbedding::where('student_id', $student->id)->get();

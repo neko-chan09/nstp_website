@@ -9,6 +9,7 @@ use Laravel\Sanctum\Sanctum;
 
 class FaceRegistrationReviewTest extends ProjectReviewRegressionTest
 {
+    use \Tests\Concerns\UsesCombinedRegistration;
     protected function setUp(): void {
         parent::setUp();
         (require database_path('migrations/2026_11_27_000001_version_face_capture_pipeline.php'))->up();
@@ -53,16 +54,16 @@ class FaceRegistrationReviewTest extends ProjectReviewRegressionTest
         $legacy = $this->account()->student;
         $this->rows($legacy, 'legacy');
         $user = $this->account(); $this->identity($user->student); Sanctum::actingAs($user);
+        $coverage=app(\App\Services\FaceRegistrationUniqueness::class)->coverage($user->student->id);
+        $this->assertSame('compatible_templates_only',$coverage['duplicate_coverage']);$this->assertSame(1,$coverage['skipped_count']);$this->assertNotEmpty($coverage['review_warning']);
         $response = $this->postJson('/api/student/face-embeddings', ['pipeline_version' => 'aligned-v3', 'embeddings' => $this->poses(1)])
-            ->assertOk()->assertJsonPath('data.duplicate_coverage', 'compatible_templates_only')->assertJsonPath('data.skipped_count', 1);
-        $this->assertNotEmpty($response->json('data.review_warning'));
+            ->assertForbidden()->assertJsonPath('code','REGISTRATION_APPROVAL_REQUIRED');
         $this->assertNotEmpty($response->headers->get('X-Face-Request-Id'));
         $this->assertSame($response->headers->get('X-Face-Request-Id'), $response->json('request_id'));
         $this->assertTrue(is_finite((float) $response->json('timings.total_ms')));
         $this->assertGreaterThanOrEqual(0, $response->json('timings.total_ms'));
         $this->assertArrayHasKey('lock_ms', $response->json('timings'));
-        $this->assertArrayHasKey('comparison_ms', $response->json('timings'));
-        $this->assertArrayHasKey('save_ms', $response->json('timings'));
+        $this->approveCombinedRegistration($user,$this->poses(1));
         $this->assertStringContainsString('face_total;dur=', $response->headers->get('Server-Timing'));
         $this->assertSame(3, FaceEmbedding::where('student_id', $legacy->id)->where('pipeline_version', 'legacy')->count());
         $this->assertSame(1, (int) $user->student->fresh()->face_registration_version);
@@ -79,7 +80,7 @@ class FaceRegistrationReviewTest extends ProjectReviewRegressionTest
     public function test_modern_duplicate_is_rejected_even_when_other_legacy_rows_exist(): void {
         $this->lifecycle(); $this->rows($this->account()->student, 'legacy', 1); $this->rows($this->account()->student);
         $user = $this->account(); $this->identity($user->student); Sanctum::actingAs($user);
-        $this->postJson('/api/student/face-embeddings', ['pipeline_version' => 'aligned-v3', 'embeddings' => $this->poses()])->assertStatus(409)->assertJsonPath('code', 'FACE_ALREADY_LINKED');
+        $this->post('/api/student/registration-request', $this->combinedPayload($this->poses()),['Accept'=>'application/json'])->assertStatus(409);
         $this->assertSame(0, FaceEmbedding::where('student_id', $user->student->id)->count());
     }
 
@@ -144,7 +145,8 @@ class FaceRegistrationReviewTest extends ProjectReviewRegressionTest
         $this->assertArrayNotHasKey('snapshot', $event->toArray());
         $this->assertStringNotContainsString('embedding', DB::table('face_registration_events')->value('snapshot'));
         Sanctum::actingAs($user);
-        $this->postJson('/api/student/face-embeddings', ['pipeline_version' => 'aligned-v3', 'embeddings' => $this->poses()])->assertOk();
+        $this->postJson('/api/student/face-embeddings', ['pipeline_version' => 'aligned-v3', 'embeddings' => $this->poses()])->assertForbidden()->assertJsonPath('code','REGISTRATION_APPROVAL_REQUIRED');
+        $this->approveCombinedRegistration($user,$this->poses());
         $this->assertSame(2, (int) $student->fresh()->face_registration_version);
         $this->assertSame(1, FaceRegistrationEvent::count());
     }

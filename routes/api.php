@@ -124,6 +124,11 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\RequireActiveUser::class
     // Link this account to SIS-OCC (staff do this once, then can sign in with SIS-OCC).
     Route::post('/auth/sis/link', [\App\Http\Controllers\API\Shared\SisAuthController::class, 'startLink'])->middleware('throttle:10,1');
 
+    Route::get('/student/registration-request', [\App\Http\Controllers\API\Shared\RegistrationRequestController::class, 'mine'])->middleware('student');
+    Route::post('/student/registration-request', [\App\Http\Controllers\API\Shared\RegistrationRequestController::class, 'submit'])->middleware(['student', 'throttle:10,1']);
+    Route::get('/registration-requests', [\App\Http\Controllers\API\Shared\RegistrationRequestController::class, 'index'])->middleware(RequireRoles::class . ':faculty,admin,super_admin');
+    Route::get('/registration-requests/{id}/media/{kind}', [\App\Http\Controllers\API\Shared\RegistrationRequestController::class, 'media'])->whereNumber('id');
+    Route::post('/registration-requests/{id}/review', [\App\Http\Controllers\API\Shared\RegistrationRequestController::class, 'review'])->whereNumber('id')->middleware([RequireRoles::class . ':faculty,admin,super_admin', 'throttle:20,1']);
     Route::get('/student/identity-verification', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'mine'])->middleware('student');
     Route::post('/student/identity-verification', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'submit'])->middleware(['student', 'throttle:10,1']);
     Route::get('/identity-verifications', [\App\Http\Controllers\API\Shared\IdentityVerificationController::class, 'index'])->middleware(RequireRoles::class . ':faculty,admin,super_admin');
