@@ -1,6 +1,5 @@
 import FaceRegistrationReviews from "./pages/shared/FaceRegistrationReviews";
 import RegistrationRequests from "./pages/shared/RegistrationRequests";
-import IdentityReviews from "./pages/shared/IdentityReviews";
 import ClassRecord from "./pages/shared/ClassRecord";
 import ChangeTemporaryPassword from "./pages/auth/ChangeTemporaryPassword";
 // src/App.tsx
@@ -120,7 +119,7 @@ const App: React.FC = () => {
                                     <Routes>
                                         <Route index element={<Dashboard />} />
                                         <Route path="classes/:id/record" element={<ClassRecord/>}/>
-                                        <Route path="students/identity-verification" element={<IdentityReviews/>}/>
+                                        <Route path="students/identity-verification" element={<Navigate to="/admin/students/registration-requests" replace/>}/>
                                         <Route path="students/registration-requests" element={<RegistrationRequests/>}/>
                                         <Route path="students/face-registrations" element={<FaceRegistrationReviews/>}/>
                                         <Route
@@ -266,7 +265,7 @@ const App: React.FC = () => {
                                             element={<FacultyStudents />}
                                         />
                                         <Route path="classes/:id/record" element={<ClassRecord/>}/>
-                                        <Route path="students/identity-verification" element={<IdentityReviews/>}/>
+                                        <Route path="students/identity-verification" element={<Navigate to="/faculty/students/registration-requests" replace/>}/>
                                         <Route path="students/registration-requests" element={<RegistrationRequests/>}/>
                                         <Route path="students/face-registrations" element={<FaceRegistrationReviews/>}/>
                                         {/* ===== CLASSES ===== */}

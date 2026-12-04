@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Log;
 
 class FaceMatchingService
 {
-    public const POLICY = 'identity-margin-v1';
+    public const POLICY = 'frontal-identity-margin-v2';
     public static function validVector(array $vector): bool
     {
         if (count($vector) !== (int) config('face.embedding_size', 192)) return false;
@@ -99,7 +99,9 @@ class FaceMatchingService
                 $refs=[];foreach($rows as $row){$vector=$row->embedding;if(isset($refs[$row->pose])||!is_array($vector)||!self::validVector($vector))throw new \RuntimeException('A registered face template needs office review.');$refs[$row->pose]=$vector;}
                 if(count($refs)!==3||array_diff(['front','left','right'],array_keys($refs)))throw new \RuntimeException('An incomplete face template needs office review.');
                 $other=[];foreach(['front','left','right'] as $pose)$other[$pose]=$this->cosineSimilarity($live,$this->l2Normalize($refs[$pose]));
-                $candidate=$this->decision($other,$threshold)['similarity'];
+                // A competing identity's strongest pose is enough to make a
+                // probe ambiguous, even if that competitor's front is weaker.
+                $candidate=max($other);
                 if($candidate>$rivalScore){$rivalScore=$candidate;$rivalId=$owner;}
             }
             if($rivalId!==null&&$result['similarity']-$rivalScore<$margin)$result['matched']=false;
@@ -108,10 +110,10 @@ class FaceMatchingService
         Log::info('face.attendance_decision',['student_id'=>$student->id,'pipeline_version'=>$pipelineVersion,'scores'=>array_map(fn($v)=>round($v,4),$scores),'similarity'=>$result['similarity'],'threshold'=>$threshold,'matched'=>$result['matched'],'identity_margin'=>$margin,'closest_other_similarity'=>$result['closest_other_similarity']]);
         return $result;
     }
-    /** A frontal probe must match front AND at least one independent side reference. */
+    /** The live frontal capture is compared with its approved frontal reference. */
     private function decision(array $scores,float $threshold):array {
-        $values=array_values($scores);sort($values,SORT_NUMERIC);$median=count($values)===3?$values[1]:-1.0;
-        $matched=count($values)===3 && is_finite($median) && ($scores['front']??-1)>=$threshold && $median>=$threshold;
-        return ['matched'=>$matched,'similarity'=>count($values)===3?min($scores['front'],$median):-1.0,'threshold'=>$threshold,'pose'=>count($values)===3?'front':null,'best_pose'=>count($values)===3?'front':null];
+        $complete=count($scores)===3 && !array_diff(['front','left','right'],array_keys($scores));
+        $front=$complete?$scores['front']:-1.0;
+        return ['matched'=>$complete && is_finite($front) && $front>=$threshold,'similarity'=>$front,'threshold'=>$threshold,'pose'=>$complete?'front':null,'best_pose'=>$complete?'front':null];
     }
 }
