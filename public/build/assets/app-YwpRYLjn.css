@@ -1593,10 +1593,6 @@
     height: calc(var(--spacing) * 80);
   }
 
-  .h-96 {
-    height: calc(var(--spacing) * 96);
-  }
-
   .h-\[220px\] {
     height: 220px;
   }

@@ -3,9 +3,9 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useCreateAttendanceSession } from "../hooks/useAttendance";
-import { useSections } from "../hooks/useOptions";
 import { useQuery } from "@tanstack/react-query";
-import { facultyApi } from "../../services/api";
+import { adminApi, facultyApi } from "../../services/api";
+import { attendanceClassComponent, attendanceClassSection } from "../../utils/attendanceClass";
 import LocationPicker from "../components/common/LocationPicker";
 import toast from "react-hot-toast";
 
@@ -40,21 +40,16 @@ const CreateAttendanceSession: React.FC = () => {
   const createMut = useCreateAttendanceSession();
 
   const user = JSON.parse(localStorage.getItem("user") || "{}");
-  const facultyComponent = user?.nstp_component || "";
+  const isFaculty = user?.role === "faculty";
+  const classesPath = isFaculty ? "/faculty/classes" : "/admin/classes";
 
-  const { data: sections = [], isLoading: sectionsLoading } = useSections();
-
-  // Fetch faculty's classes (to pre-fill class info when class_id is provided)
-  const { data: facultyClasses = [] } = useQuery({
-    queryKey: ["faculty", "classes"],
-    queryFn: () => facultyApi.getClasses(),
+  // Faculty assignments may cover several components. The server scopes this list.
+  const { data: classes = [], isLoading: classesLoading, isError: classesError, refetch: refetchClasses } = useQuery({
+    queryKey: ["attendance", "assignable-classes", user?.role, user?.id],
+    queryFn: () => isFaculty ? facultyApi.getClasses() : adminApi.getClasses({ status: "active" }),
     staleTime: 60000,
-    enabled: !!preselectedClassId,
   });
-
-  const preselectedClass = preselectedClassId
-    ? facultyClasses.find((c: any) => c.id === parseInt(preselectedClassId))
-    : null;
+  const assignedClasses = classes.filter((assignedClass: any) => assignedClass.status === "active");
 
   // Default start: 15 minutes from now
   const getDefaultStart = () => {
@@ -71,7 +66,7 @@ const CreateAttendanceSession: React.FC = () => {
   };
 
   const [formData, setFormData] = useState<AttendanceFormData>({
-    component: facultyComponent,
+    component: "",
     section: "",
     description: "",
     scheduled_start: getDefaultStart(),
@@ -86,27 +81,32 @@ const CreateAttendanceSession: React.FC = () => {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGettingLocation, setIsGettingLocation] = useState(false);
+  const selectedClass = assignedClasses.find((assignedClass: any) => Number(assignedClass.id) === Number(formData.class_id)) ?? null;
+
+  const handleClassChange = (value: string) => {
+    const assignedClass = assignedClasses.find((item: any) => Number(item.id) === Number(value));
+    setFormData((previous) => ({
+      ...previous,
+      class_id: assignedClass ? Number(assignedClass.id) : null,
+      component: assignedClass ? attendanceClassComponent(assignedClass) : "",
+      section: assignedClass ? attendanceClassSection(assignedClass) : "",
+    }));
+  };
+
 
   // ============================================================
-  // Pre-fill form when coming from a specific class
+  // Component and section always come from the selected assigned class.
   // ============================================================
   useEffect(() => {
-    if (preselectedClass) {
-      const sectionName = preselectedClass.name
-        ? preselectedClass.name.replace("Section ", "").replace(" - 2025", "")
-        : "";
-
-      setFormData((prev) => ({
-        ...prev,
-        component: preselectedClass.component_type || facultyComponent,
-        section: sectionName || prev.section,
-        class_id: preselectedClass.id,
-        description:
-          prev.description ||
-          `Attendance session for ${preselectedClass.name}`,
-      }));
-    }
-  }, [preselectedClass, facultyComponent]);
+    if (!selectedClass) return;
+    setFormData((previous) => ({
+      ...previous,
+      component: attendanceClassComponent(selectedClass, previous.component),
+      section: attendanceClassSection(selectedClass),
+      class_id: Number(selectedClass.id),
+      description: previous.description || `Attendance session for ${selectedClass.name}`,
+    }));
+  }, [selectedClass]);
 
   // ============================================================
   // Quick duration presets — set End based on current Start
@@ -184,6 +184,7 @@ const CreateAttendanceSession: React.FC = () => {
       cwts: "CWTS",
       rotc: "ROTC",
       lts: "LTS",
+      all: "All Components",
     };
     return labels[component] || component.toUpperCase();
   };
@@ -234,15 +235,18 @@ const CreateAttendanceSession: React.FC = () => {
       return;
     }
 
-    if (!formData.component) {
-      toast.error(
-        "No component assigned to your account. Please contact an administrator.",
-      );
+    if (!selectedClass || selectedClass.status !== "active") {
+      toast.error("Select an active class assigned to you before scheduling attendance.");
       return;
     }
-
-    if (!formData.section) {
-      toast.error("Please select a section");
+    const component = attendanceClassComponent(selectedClass, formData.component);
+    const section = attendanceClassSection(selectedClass);
+    if (!component) {
+      toast.error("Select the attendance component for this class.");
+      return;
+    }
+    if (!section) {
+      toast.error("The selected class has no section. Ask an administrator to update the class.");
       return;
     }
 
@@ -267,8 +271,9 @@ const CreateAttendanceSession: React.FC = () => {
         : null;
 
       const payload: any = {
-        component: formData.component || null,
-        section: formData.section || null,
+        class_id: Number(selectedClass.id),
+        component,
+        section,
         description: descriptionValue,
         scheduled_start: formData.scheduled_start,
         scheduled_end: formData.scheduled_end,
@@ -279,10 +284,6 @@ const CreateAttendanceSession: React.FC = () => {
         longitude: formData.longitude,
         geofence_radius: formData.geofence_radius,
       };
-
-      if (formData.class_id) {
-        payload.class_id = formData.class_id;
-      }
 
       await createMut.mutateAsync(payload);
 
@@ -296,15 +297,9 @@ const CreateAttendanceSession: React.FC = () => {
           `📅 ${startTime} - ${endTime}${locationMessage}`,
       );
 
-      if (preselectedClassId) {
-        setTimeout(() => {
-          navigate(`/faculty/classes/${preselectedClassId}`);
-        }, 1500);
-      } else {
-        setTimeout(() => {
-          navigate("/faculty/classes");
-        }, 1500);
-      }
+      setTimeout(() => {
+        navigate(`${classesPath}/${selectedClass.id}`);
+      }, 1500);
     } catch (error: any) {
       console.error("Error creating session:", error);
       toast.error(error.message || "Failed to create attendance session");
@@ -315,9 +310,9 @@ const CreateAttendanceSession: React.FC = () => {
 
   const handleCancel = () => {
     if (preselectedClassId) {
-      navigate(`/faculty/classes/${preselectedClassId}`);
+      navigate(`${classesPath}/${preselectedClassId}`);
     } else {
-      navigate("/faculty/classes");
+      navigate(classesPath);
     }
   };
 
@@ -356,7 +351,8 @@ const CreateAttendanceSession: React.FC = () => {
     !isNaN(formData.longitude);
 
   const canSubmit =
-    !isSubmitting && hasLocation && !!formData.component && !!formData.section;
+    !isSubmitting && hasLocation && !!selectedClass &&
+    !!attendanceClassComponent(selectedClass, formData.component) && !!attendanceClassSection(selectedClass);
 
   // Reusable section heading
   const SectionHeading = ({
@@ -399,7 +395,7 @@ const CreateAttendanceSession: React.FC = () => {
           className="inline-flex items-center gap-1.5 hover:text-navy-900 transition-colors"
         >
           <i className="fas fa-arrow-left text-xs" />
-          {preselectedClass ? preselectedClass.name : "Classes"}
+          {selectedClass ? selectedClass.name : "Classes"}
         </button>
         <i className="fas fa-chevron-right text-[10px] text-slate-300" />
         <span className="text-navy-900 font-medium">Schedule session</span>
@@ -416,14 +412,14 @@ const CreateAttendanceSession: React.FC = () => {
               Schedule Attendance Session
             </h1>
             <p className="text-slate-500 mt-1">
-              {preselectedClass
-                ? `Creating a session for ${preselectedClass.name}`
+              {selectedClass
+                ? `Creating a session for ${selectedClass.name}`
                 : "Pick the venue first, then set the time window for student check-in"}
             </p>
           </div>
         </div>
 
-        {preselectedClass && (
+        {selectedClass && (
           <div className="flex items-center gap-2.5 shrink-0">
             <span className="inline-flex items-center gap-2 text-sm text-slate-600">
               <i className="fas fa-link text-slate-400" />
@@ -431,12 +427,12 @@ const CreateAttendanceSession: React.FC = () => {
             </span>
             <span
               className={`badge ${
-                preselectedClass.status === "active"
+                selectedClass.status === "active"
                   ? "badge-success"
                   : "badge-secondary"
               }`}
             >
-              {preselectedClass.status?.toUpperCase()}
+              {selectedClass.status?.toUpperCase()}
             </span>
           </div>
         )}
@@ -626,6 +622,24 @@ const CreateAttendanceSession: React.FC = () => {
             />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:pl-[50px]">
+              <div className="md:col-span-2">
+                <label htmlFor="attendance-class" className="block text-sm font-medium text-slate-700 mb-1.5">
+                  {isFaculty ? "Assigned class" : "Class"} <span className="text-red-500">*</span>
+                </label>
+                <select id="attendance-class" name="class_id" className="input" required
+                  value={formData.class_id ?? ""} disabled={classesLoading || isSubmitting}
+                  onChange={(event) => handleClassChange(event.target.value)}>
+                  <option value="">{classesLoading ? "Loading classes…" : "Select a class"}</option>
+                  {assignedClasses.map((assignedClass: any) => <option key={assignedClass.id} value={assignedClass.id}>
+                    {assignedClass.name} · {getComponentLabel(assignedClass.component_type)}
+                  </option>)}
+                </select>
+                {classesError && <p role="alert" className="mt-1.5 text-xs text-red-600">
+                  Could not load your classes. <button type="button" className="underline" onClick={() => void refetchClasses()}>Retry</button>
+                </p>}
+                {!classesLoading && !classesError && assignedClasses.length === 0 && <p className="mt-1.5 text-xs text-amber-600">No active classes are available. Ask an administrator to check your class assignments.</p>}
+                {!!formData.class_id && !selectedClass && !classesLoading && !classesError && <p role="alert" className="mt-1.5 text-xs text-red-600">This class is not available in your active assignments. Select a listed class.</p>}
+              </div>
               {/* Component */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
@@ -636,8 +650,8 @@ const CreateAttendanceSession: React.FC = () => {
                     name="component"
                     value={formData.component}
                     onChange={handleChange}
-                    className="input pr-24 bg-slate-50 cursor-not-allowed text-slate-600"
-                    disabled
+                    className={`input pr-24 ${selectedClass?.component_type === "all" ? "" : "bg-slate-50 cursor-not-allowed text-slate-600"}`}
+                    disabled={!selectedClass || selectedClass.component_type !== "all"}
                   >
                     <option value="">Select Component</option>
                     <option value="cwts">CWTS</option>
@@ -657,7 +671,7 @@ const CreateAttendanceSession: React.FC = () => {
                   )}
                 </div>
                 <p className="mt-1.5 text-xs text-slate-400">
-                  Auto-detected from your faculty profile
+                  {selectedClass?.component_type === "all" ? "Choose a component for this all-components class" : "Taken from the selected class"}
                 </p>
               </div>
 
@@ -666,42 +680,9 @@ const CreateAttendanceSession: React.FC = () => {
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
                   Section <span className="text-red-500">*</span>
                 </label>
-                {sectionsLoading ? (
-                  <div className="flex items-center gap-2 h-10 text-sm text-slate-500">
-                    <i className="fas fa-spinner fa-spin" />
-                    Loading sections…
-                  </div>
-                ) : (
-                  <>
-                    <select
-                      name="section"
-                      value={formData.section}
-                      onChange={handleChange}
-                      className="input"
-                      required
-                      disabled={sections.length === 0}
-                    >
-                      <option value="">Select Section</option>
-                      {sections.map((section) => (
-                        <option key={section} value={section}>
-                          Section {section}
-                        </option>
-                      ))}
-                    </select>
-                    {sections.length === 0 && (
-                      <p className="mt-1.5 text-xs text-amber-600 flex items-center gap-1.5">
-                        <i className="fas fa-exclamation-triangle" />
-                        No sections found. Please add sections first.
-                      </p>
-                    )}
-                    {formData.section && (
-                      <p className="mt-1.5 text-xs text-emerald-600 flex items-center gap-1.5">
-                        <i className="fas fa-check-circle" />
-                        Selected: Section {formData.section}
-                      </p>
-                    )}
-                  </>
-                )}
+                <input name="section" value={formData.section} readOnly
+                  className="input bg-slate-50 cursor-not-allowed" placeholder="Select a class first" />
+                <p className="mt-1.5 text-xs text-slate-400">Taken from the selected class</p>
               </div>
 
               {/* Description */}
@@ -887,11 +868,11 @@ const CreateAttendanceSession: React.FC = () => {
                       : "Not set"}
                   </dd>
                 </div>
-                {preselectedClass && (
+                {selectedClass && (
                   <div className="flex items-center justify-between gap-4 py-2.5">
                     <dt className="text-slate-500">Class</dt>
                     <dd className="font-medium text-navy-900 text-right truncate">
-                      {preselectedClass.name}
+                      {selectedClass.name}
                     </dd>
                   </div>
                 )}

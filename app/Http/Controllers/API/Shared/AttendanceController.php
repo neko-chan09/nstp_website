@@ -30,7 +30,7 @@ class AttendanceController extends Controller
         } else $query->with('logs.student.user');
 
         if ($user->role === 'faculty') {
-            $query->where('faculty_id', $user->id);
+            $query->whereHas('class', fn($q) => $q->where('teacher_id', $user->id));
         }
 
         // âœ… Optional: filter by class_id
@@ -73,7 +73,13 @@ class AttendanceController extends Controller
             'scheduled_end' => 'required|date|after:scheduled_start',
             'description' => 'nullable|string',
             'grace_period_minutes' => 'nullable|integer|min:0|max:120',
-            'class_id' => 'nullable|exists:classes,id',
+            'class_id' => [
+                'nullable', 'integer',
+                function ($attribute, $value, $fail) {
+                    if (is_bool($value)) $fail('The class id must be an integer.');
+                },
+                'exists:classes,id',
+            ],
             // Location fields
             'require_location' => 'boolean',
             'latitude' => 'nullable|numeric|between:-90,90',
@@ -91,57 +97,30 @@ class AttendanceController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        // Determine the faculty's component for class filtering
-        $facultyComponent = $user->role === 'faculty' ? $user->nstp_component : null;
-
-        // Find class
-        $class = null;
-
+        // Teaching permissions belong to the assigned class, not the profile component.
         if ($request->filled('class_id')) {
-            $class = ClassGroup::find($request->class_id);
-        }
+            $class = app(\App\Services\AttendanceAccess::class)->class($user, (int) $request->class_id, true);
+        } else {
+            // Older clients can omit class_id only when their selection is unambiguous.
+            $classes = ClassGroup::where('status', 'active')
+                ->when($user->role === 'faculty', fn($q) => $q->where('teacher_id', $user->id))
+                ->when($request->filled('section'), fn($q) => $q->where('name', 'like', "%{$request->section}%"))
+                ->limit(2)->get();
 
-        if (!$class && $request->filled('section')) {
-            $class = ClassGroup::where(function ($query) use ($request, $facultyComponent) {
-                $query->where('name', 'like', "%{$request->section}%");
-                if ($facultyComponent) {
-                    $query->where('component_type', $facultyComponent);
-                }
-            })->first();
-        }
-
-        if (!$class && $facultyComponent) {
-            $class = ClassGroup::where('component_type', $facultyComponent)
-                ->where('status', 'active')
-                ->first();
-        }
-
-        if (!$class) {
-            $class = ClassGroup::where('status', 'active')->first();
-        }
-
-        if (!$class) {
-            return response()->json([
-                'message' => 'No active class found. Please contact administrator.'
-            ], 404);
-        }
-
-        if ($user->role === 'faculty') {
-            if ($class->component_type !== 'all' && $user->nstp_component !== $class->component_type) {
+            if ($classes->count() !== 1) {
                 return response()->json([
-                    'message' => 'You do not have permission for this class section. '
-                        . 'Your component: ' . $user->nstp_component
-                        . ', Class component: ' . $class->component_type
-                ], 403);
+                    'message' => 'Select an assigned class before scheduling attendance.',
+                    'errors' => ['class_id' => ['Select an assigned class before scheduling attendance.']],
+                ], 422);
             }
-        }
 
-        app(\App\Services\AttendanceAccess::class)->class($user, $class->id, true);
+            $class = app(\App\Services\AttendanceAccess::class)->class($user, $classes->first()->id, true);
+        }
 
         $session = AttendanceSession::create([
             'faculty_id' => $user->role === 'faculty' ? $user->id : null,
             'class_id' => $class->id,
-            'component' => $user->role === 'faculty' ? $user->nstp_component : $class->component_type,
+            'component' => $class->component_type === 'all' ? $request->component : $class->component_type,
             'scheduled_start' => \Carbon\Carbon::parse($request->scheduled_start)->setTimezone(config('app.timezone')),
             'scheduled_end' => \Carbon\Carbon::parse($request->scheduled_end)->setTimezone(config('app.timezone')),
             'start_time' => \Carbon\Carbon::parse($request->scheduled_start)->setTimezone(config('app.timezone')),

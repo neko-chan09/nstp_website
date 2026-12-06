@@ -20,7 +20,6 @@ class AttendanceAccess
     {
         $session = AttendanceSession::findOrFail($id);
         if (in_array($user->role, ['admin', 'super_admin'], true)) return $session;
-        if ($user->role === 'faculty' && (int) $session->faculty_id === (int) $user->id) return $session;
         $this->class($user, (int) $session->class_id, $manage);
         return $session;
     }

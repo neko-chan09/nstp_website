@@ -77,25 +77,25 @@ class DashboardController extends Controller
             ->count();
 
         // ============================================================
-        // Active sessions created by this faculty
+        // Active sessions in this faculty's currently assigned classes
         // ============================================================
-        $activeSessions = AttendanceSession::where('faculty_id', $faculty->id)
+        $activeSessions = AttendanceSession::whereIn('class_id', $classIds)
             ->where('status', 'active')
             ->count();
 
         // ============================================================
-        // Today's attendance (scoped to this faculty's sessions)
+        // Today's attendance (scoped to this faculty's assigned classes)
         // ============================================================
         $today = Carbon::today();
 
-        $todayCheckins = AttendanceLog::whereHas('session', function ($query) use ($faculty) {
-            $query->where('faculty_id', $faculty->id);
+        $todayCheckins = AttendanceLog::whereHas('session', function ($query) use ($classIds) {
+            $query->whereIn('class_id', $classIds);
         })
             ->whereDate('check_in_at', $today)
             ->count();
 
-        $todayAttendance = AttendanceLog::whereHas('session', function ($query) use ($faculty) {
-            $query->where('faculty_id', $faculty->id);
+        $todayAttendance = AttendanceLog::whereHas('session', function ($query) use ($classIds) {
+            $query->whereIn('class_id', $classIds);
         })
             ->whereDate('check_in_at', $today)
             ->with(['student.user', 'session'])
@@ -128,9 +128,9 @@ class DashboardController extends Controller
         }
 
         // ============================================================
-        // Recent sessions (this faculty only)
+        // Recent sessions (currently assigned classes only)
         // ============================================================
-        $recentSessions = AttendanceSession::where('faculty_id', $faculty->id)
+        $recentSessions = AttendanceSession::whereIn('class_id', $classIds)
             ->orderBy('created_at', 'desc')
             ->limit(5)
             ->with('class')
@@ -148,13 +148,13 @@ class DashboardController extends Controller
             });
 
         // ============================================================
-        // Weekly attendance (this faculty only)
+        // Weekly attendance (currently assigned classes only)
         // ============================================================
         $weeklyStats = [];
         for ($i = 6; $i >= 0; $i--) {
             $date = Carbon::today()->subDays($i);
-            $count = AttendanceLog::whereHas('session', function ($query) use ($faculty) {
-                $query->where('faculty_id', $faculty->id);
+            $count = AttendanceLog::whereHas('session', function ($query) use ($classIds) {
+                $query->whereIn('class_id', $classIds);
             })
                 ->whereDate('check_in_at', $date)
                 ->count();

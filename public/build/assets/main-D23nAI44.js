@@ -19665,6 +19665,16 @@ const FacultyClasses = () => {
     )
   ] });
 };
+const COMPONENTS$1 = ["cwts", "rotc", "lts"];
+function attendanceClassComponent(assignedClass, selectedComponent = "") {
+  const component = assignedClass.component_type === "all" ? selectedComponent : assignedClass.component_type;
+  return COMPONENTS$1.includes(component) ? component : "";
+}
+function attendanceClassSection(assignedClass) {
+  const section = assignedClass.section?.trim();
+  if (section) return section;
+  return assignedClass.name.replace(/^Section\s+/i, "").replace(/\s*-\s*\d{4}\s*-\s*\d{4}\s*$/, "").trim();
+}
 const q = "printWindow";
 function V(e2) {
   const t2 = document.createElement("iframe");
@@ -20139,8 +20149,8 @@ const FacultyClassDetail = () => {
     return () => window.removeEventListener("keydown", onKey);
   }, [showNewSession, isSubmitting]);
   const [sessionFormData, setSessionFormData] = reactExports.useState({
-    component: classData?.component_type || "",
-    section: classData?.name ? classData.name.replace("Section ", "").replace(" - 2025", "") || "" : "",
+    component: classData ? attendanceClassComponent(classData) : "",
+    section: classData ? attendanceClassSection(classData) : "",
     description: "",
     scheduled_start: "",
     scheduled_end: "",
@@ -20152,16 +20162,16 @@ const FacultyClassDetail = () => {
   });
   reactExports.useEffect(() => {
     if (classData) {
-      const sectionName = classData.name ? classData.name.replace("Section ", "").replace(" - 2025", "") : "";
+      const sectionName = attendanceClassSection(classData);
       setSessionFormData((prev) => ({
         ...prev,
-        component: classData.component_type || "",
+        component: attendanceClassComponent(classData, prev.component),
         section: sectionName || "",
         scheduled_start: phtInput(new Date(Date.now() + 15 * 6e4).toISOString()),
         scheduled_end: phtInput(new Date(Date.now() + 60 * 6e4).toISOString())
       }));
     }
-  }, [classData]);
+  }, [classData?.id, classData?.component_type, classData?.name]);
   reactExports.useEffect(() => {
     if (studentsData) {
       setStudents(studentsData);
@@ -20189,7 +20199,13 @@ const FacultyClassDetail = () => {
     e2.preventDefault();
     if (isSubmitting) return;
     setSessionError("");
-    if (!sessionFormData.component || !sessionFormData.section) {
+    if (!classData || classData.status !== "active" || Number(classData.id) !== Number(id)) {
+      setSessionError("Select an active assigned class before scheduling attendance.");
+      return;
+    }
+    const component = attendanceClassComponent(classData, sessionFormData.component);
+    const section = attendanceClassSection(classData);
+    if (!component || !section) {
       zt.error("Component and Section are required");
       return;
     }
@@ -20209,7 +20225,7 @@ const FacultyClassDetail = () => {
     }
     setIsSubmitting(true);
     try {
-      const payload = { class_id: parseInt(id), ...sessionFormData, scheduled_start: starts, scheduled_end: ends };
+      const payload = { ...sessionFormData, class_id: Number(classData.id), component, section, scheduled_start: starts, scheduled_end: ends };
       const created = await createMut.mutateAsync(payload);
       zt.success("Attendance session scheduled.");
       setShowNewSession(false);
@@ -20935,9 +20951,11 @@ const FacultyClassDetail = () => {
                     {
                       name: "component",
                       value: sessionFormData.component,
-                      disabled: true,
-                      className: "input bg-slate-50 cursor-not-allowed",
+                      onChange: (event) => setSessionFormData((previous) => ({ ...previous, component: event.target.value })),
+                      disabled: classData.component_type !== "all",
+                      className: `input ${classData.component_type === "all" ? "" : "bg-slate-50 cursor-not-allowed"}`,
                       children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Select Component" }),
                         /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "cwts", children: "CWTS" }),
                         /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "rotc", children: "ROTC" }),
                         /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "lts", children: "LTS" })
@@ -31526,7 +31544,7 @@ const DashboardScheduleViewInner = ({
     enabled: showActivities
   });
   const { data: sessionsData, isLoading: sessionsLoading } = useQuery({
-    queryKey: ["dashboard-schedule", "sessions"],
+    queryKey: ["dashboard-schedule", "sessions", scope, user?.id],
     queryFn: () => adminApi.getAttendanceSessions(),
     staleTime: 3e4,
     enabled: showSessions
@@ -31540,7 +31558,7 @@ const DashboardScheduleViewInner = ({
     () => normalizeArray(sessionsData),
     [sessionsData]
   );
-  const items = reactExports.useMemo(() => {
+  const availableItems = reactExports.useMemo(() => {
     const out = [];
     if (showActivities) {
       rawActivities.forEach((a2) => {
@@ -31568,7 +31586,6 @@ const DashboardScheduleViewInner = ({
     if (showSessions) {
       rawSessions.forEach((s2) => {
         if (!s2) return;
-        if (scope === "faculty" && s2.faculty_id !== user?.id) return;
         const start = safeDate(s2.scheduled_start || s2.start_time);
         const end = safeDate(s2.scheduled_end || s2.end_time) || start;
         if (!start) return;
@@ -31586,11 +31603,6 @@ const DashboardScheduleViewInner = ({
         });
       });
     }
-    if (filterComponent !== "all") {
-      return out.filter(
-        (i2) => i2.component === filterComponent || i2.component === "all"
-      );
-    }
     return out;
   }, [
     rawActivities,
@@ -31598,10 +31610,17 @@ const DashboardScheduleViewInner = ({
     scope,
     user?.id,
     user?.nstp_component,
-    filterComponent,
     showActivities,
     showSessions
   ]);
+  const componentOptions = reactExports.useMemo(() => {
+    const available = new Set(availableItems.map((item) => item.component));
+    return ["cwts", "rotc", "lts"].filter((component) => available.has("all") || available.has(component));
+  }, [availableItems]);
+  const activeComponent = componentOptions.includes(filterComponent) ? filterComponent : "all";
+  const items = reactExports.useMemo(() => activeComponent === "all" ? availableItems : availableItems.filter(
+    (item) => item.component === activeComponent || item.component === "all"
+  ), [availableItems, activeComponent]);
   const itemsByDay = reactExports.useMemo(() => {
     const map = {};
     items.forEach((item) => {
@@ -31703,13 +31722,11 @@ const DashboardScheduleViewInner = ({
           "select",
           {
             className: "px-3 py-1.5 border border-slate-200 rounded-lg bg-white text-xs focus:outline-none focus:ring-2 focus:ring-gold-500",
-            value: filterComponent,
+            value: activeComponent,
             onChange: (e2) => setFilterComponent(e2.target.value),
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "all", children: "All Components" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "cwts", children: "CWTS" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "rotc", children: "ROTC" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "lts", children: "LTS" })
+              componentOptions.map((component) => /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: component, children: getComponentLabel$1(component) }, component))
             ]
           }
         ),
@@ -41428,23 +41445,6 @@ const TabsHeader = ({ tab, setTab }) => {
     t2.key
   )) });
 };
-const OPTIONS_KEYS = {
-  SECTIONS: ["options", "sections"]
-};
-function useSections() {
-  const queryClient2 = useQueryClient();
-  const query = useQuery({
-    queryKey: OPTIONS_KEYS.SECTIONS,
-    queryFn: () => adminApi.getSections(),
-    staleTime: 36e5,
-    // 1 hour
-    placeholderData: []
-  });
-  const refresh = () => {
-    queryClient2.invalidateQueries({ queryKey: OPTIONS_KEYS.SECTIONS });
-  };
-  return { ...query, refresh };
-}
 const toLocalInput = (d2) => {
   const pad2 = (n2) => String(n2).padStart(2, "0");
   return `${d2.getFullYear()}-${pad2(d2.getMonth() + 1)}-${pad2(
@@ -41457,15 +41457,14 @@ const CreateAttendanceSession = () => {
   const preselectedClassId = searchParams.get("class_id");
   const createMut = useCreateAttendanceSession();
   const user = JSON.parse(localStorage.getItem("user") || "{}");
-  const facultyComponent = user?.nstp_component || "";
-  const { data: sections = [], isLoading: sectionsLoading } = useSections();
-  const { data: facultyClasses = [] } = useQuery({
-    queryKey: ["faculty", "classes"],
-    queryFn: () => facultyApi.getClasses(),
-    staleTime: 6e4,
-    enabled: !!preselectedClassId
+  const isFaculty = user?.role === "faculty";
+  const classesPath = isFaculty ? "/faculty/classes" : "/admin/classes";
+  const { data: classes = [], isLoading: classesLoading, isError: classesError, refetch: refetchClasses } = useQuery({
+    queryKey: ["attendance", "assignable-classes", user?.role, user?.id],
+    queryFn: () => isFaculty ? facultyApi.getClasses() : adminApi.getClasses({ status: "active" }),
+    staleTime: 6e4
   });
-  const preselectedClass = preselectedClassId ? facultyClasses.find((c2) => c2.id === parseInt(preselectedClassId)) : null;
+  const assignedClasses = classes.filter((assignedClass) => assignedClass.status === "active");
   const getDefaultStart = () => {
     const date = /* @__PURE__ */ new Date();
     date.setMinutes(date.getMinutes() + 15);
@@ -41477,7 +41476,7 @@ const CreateAttendanceSession = () => {
     return toLocalInput(date);
   };
   const [formData, setFormData] = reactExports.useState({
-    component: facultyComponent,
+    component: "",
     section: "",
     description: "",
     scheduled_start: getDefaultStart(),
@@ -41492,18 +41491,26 @@ const CreateAttendanceSession = () => {
   });
   const [isSubmitting, setIsSubmitting] = reactExports.useState(false);
   const [isGettingLocation, setIsGettingLocation] = reactExports.useState(false);
+  const selectedClass = assignedClasses.find((assignedClass) => Number(assignedClass.id) === Number(formData.class_id)) ?? null;
+  const handleClassChange = (value) => {
+    const assignedClass = assignedClasses.find((item) => Number(item.id) === Number(value));
+    setFormData((previous) => ({
+      ...previous,
+      class_id: assignedClass ? Number(assignedClass.id) : null,
+      component: assignedClass ? attendanceClassComponent(assignedClass) : "",
+      section: assignedClass ? attendanceClassSection(assignedClass) : ""
+    }));
+  };
   reactExports.useEffect(() => {
-    if (preselectedClass) {
-      const sectionName = preselectedClass.name ? preselectedClass.name.replace("Section ", "").replace(" - 2025", "") : "";
-      setFormData((prev) => ({
-        ...prev,
-        component: preselectedClass.component_type || facultyComponent,
-        section: sectionName || prev.section,
-        class_id: preselectedClass.id,
-        description: prev.description || `Attendance session for ${preselectedClass.name}`
-      }));
-    }
-  }, [preselectedClass, facultyComponent]);
+    if (!selectedClass) return;
+    setFormData((previous) => ({
+      ...previous,
+      component: attendanceClassComponent(selectedClass, previous.component),
+      section: attendanceClassSection(selectedClass),
+      class_id: Number(selectedClass.id),
+      description: previous.description || `Attendance session for ${selectedClass.name}`
+    }));
+  }, [selectedClass]);
   const applyDurationPreset = (minutes) => {
     const start = formData.scheduled_start ? new Date(formData.scheduled_start) : /* @__PURE__ */ new Date();
     if (isNaN(start.getTime())) {
@@ -41560,7 +41567,8 @@ const CreateAttendanceSession = () => {
     const labels = {
       cwts: "CWTS",
       rotc: "ROTC",
-      lts: "LTS"
+      lts: "LTS",
+      all: "All Components"
     };
     return labels[component] || component.toUpperCase();
   };
@@ -41591,14 +41599,18 @@ const CreateAttendanceSession = () => {
       zt.error("Geofence radius must be at least 10 meters");
       return;
     }
-    if (!formData.component) {
-      zt.error(
-        "No component assigned to your account. Please contact an administrator."
-      );
+    if (!selectedClass || selectedClass.status !== "active") {
+      zt.error("Select an active class assigned to you before scheduling attendance.");
       return;
     }
-    if (!formData.section) {
-      zt.error("Please select a section");
+    const component = attendanceClassComponent(selectedClass, formData.component);
+    const section = attendanceClassSection(selectedClass);
+    if (!component) {
+      zt.error("Select the attendance component for this class.");
+      return;
+    }
+    if (!section) {
+      zt.error("The selected class has no section. Ask an administrator to update the class.");
       return;
     }
     const start = new Date(formData.scheduled_start);
@@ -41615,8 +41627,9 @@ const CreateAttendanceSession = () => {
     try {
       const descriptionValue = formData.description ? formData.description : null;
       const payload = {
-        component: formData.component || null,
-        section: formData.section || null,
+        class_id: Number(selectedClass.id),
+        component,
+        section,
         description: descriptionValue,
         scheduled_start: formData.scheduled_start,
         scheduled_end: formData.scheduled_end,
@@ -41627,9 +41640,6 @@ const CreateAttendanceSession = () => {
         longitude: formData.longitude,
         geofence_radius: formData.geofence_radius
       };
-      if (formData.class_id) {
-        payload.class_id = formData.class_id;
-      }
       await createMut.mutateAsync(payload);
       const startTime = new Date(formData.scheduled_start).toLocaleString();
       const endTime = new Date(formData.scheduled_end).toLocaleString();
@@ -41639,15 +41649,9 @@ const CreateAttendanceSession = () => {
         `Attendance session scheduled!
 📅 ${startTime} - ${endTime}${locationMessage}`
       );
-      if (preselectedClassId) {
-        setTimeout(() => {
-          navigate(`/faculty/classes/${preselectedClassId}`);
-        }, 1500);
-      } else {
-        setTimeout(() => {
-          navigate("/faculty/classes");
-        }, 1500);
-      }
+      setTimeout(() => {
+        navigate(`${classesPath}/${selectedClass.id}`);
+      }, 1500);
     } catch (error) {
       console.error("Error creating session:", error);
       zt.error(error.message || "Failed to create attendance session");
@@ -41657,9 +41661,9 @@ const CreateAttendanceSession = () => {
   };
   const handleCancel = () => {
     if (preselectedClassId) {
-      navigate(`/faculty/classes/${preselectedClassId}`);
+      navigate(`${classesPath}/${preselectedClassId}`);
     } else {
-      navigate("/faculty/classes");
+      navigate(classesPath);
     }
   };
   const formatDateDisplay = (dateStr) => {
@@ -41686,7 +41690,7 @@ const CreateAttendanceSession = () => {
     new Date(formData.scheduled_start).getTime() + (formData.grace_period_minutes || 15) * 6e4
   ).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const hasLocation = formData.latitude !== null && formData.longitude !== null && !isNaN(formData.latitude) && !isNaN(formData.longitude);
-  const canSubmit = !isSubmitting && hasLocation && !!formData.component && !!formData.section;
+  const canSubmit = !isSubmitting && hasLocation && !!selectedClass && !!attendanceClassComponent(selectedClass, formData.component) && !!attendanceClassSection(selectedClass);
   const SectionHeading = ({
     step,
     icon,
@@ -41716,7 +41720,7 @@ const CreateAttendanceSession = () => {
           className: "inline-flex items-center gap-1.5 hover:text-navy-900 transition-colors",
           children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-arrow-left text-xs" }),
-            preselectedClass ? preselectedClass.name : "Classes"
+            selectedClass ? selectedClass.name : "Classes"
           ]
         }
       ),
@@ -41728,10 +41732,10 @@ const CreateAttendanceSession = () => {
         /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-12 h-12 rounded-xl bg-gradient-to-br from-gold-400 to-gold-600 flex items-center justify-center text-white shadow-sm shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-calendar-plus text-lg" }) }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { className: "text-3xl font-bold text-navy-900 tracking-tight", children: "Schedule Attendance Session" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-slate-500 mt-1", children: preselectedClass ? `Creating a session for ${preselectedClass.name}` : "Pick the venue first, then set the time window for student check-in" })
+          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-slate-500 mt-1", children: selectedClass ? `Creating a session for ${selectedClass.name}` : "Pick the venue first, then set the time window for student check-in" })
         ] })
       ] }),
-      preselectedClass && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 shrink-0", children: [
+      selectedClass && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 shrink-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-2 text-sm text-slate-600", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-link text-slate-400" }),
           "Linked class"
@@ -41739,8 +41743,8 @@ const CreateAttendanceSession = () => {
         /* @__PURE__ */ jsxRuntimeExports.jsx(
           "span",
           {
-            className: `badge ${preselectedClass.status === "active" ? "badge-success" : "badge-secondary"}`,
-            children: preselectedClass.status?.toUpperCase()
+            className: `badge ${selectedClass.status === "active" ? "badge-success" : "badge-secondary"}`,
+            children: selectedClass.status?.toUpperCase()
           }
         )
       ] })
@@ -41910,6 +41914,39 @@ const CreateAttendanceSession = () => {
                         }
                       ),
                       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-5 lg:pl-[50px]", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "md:col-span-2", children: [
+                          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { htmlFor: "attendance-class", className: "block text-sm font-medium text-slate-700 mb-1.5", children: [
+                            isFaculty ? "Assigned class" : "Class",
+                            " ",
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
+                          ] }),
+                          /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                            "select",
+                            {
+                              id: "attendance-class",
+                              name: "class_id",
+                              className: "input",
+                              required: true,
+                              value: formData.class_id ?? "",
+                              disabled: classesLoading || isSubmitting,
+                              onChange: (event) => handleClassChange(event.target.value),
+                              children: [
+                                /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: classesLoading ? "Loading classes…" : "Select a class" }),
+                                assignedClasses.map((assignedClass) => /* @__PURE__ */ jsxRuntimeExports.jsxs("option", { value: assignedClass.id, children: [
+                                  assignedClass.name,
+                                  " · ",
+                                  getComponentLabel2(assignedClass.component_type)
+                                ] }, assignedClass.id))
+                              ]
+                            }
+                          ),
+                          classesError && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { role: "alert", className: "mt-1.5 text-xs text-red-600", children: [
+                            "Could not load your classes. ",
+                            /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "underline", onClick: () => void refetchClasses(), children: "Retry" })
+                          ] }),
+                          !classesLoading && !classesError && assignedClasses.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1.5 text-xs text-amber-600", children: "No active classes are available. Ask an administrator to check your class assignments." }),
+                          !!formData.class_id && !selectedClass && !classesLoading && !classesError && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { role: "alert", className: "mt-1.5 text-xs text-red-600", children: "This class is not available in your active assignments. Select a listed class." })
+                        ] }),
                         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
                           /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block text-sm font-medium text-slate-700 mb-1.5", children: [
                             "Component ",
@@ -41922,8 +41959,8 @@ const CreateAttendanceSession = () => {
                                 name: "component",
                                 value: formData.component,
                                 onChange: handleChange,
-                                className: "input pr-24 bg-slate-50 cursor-not-allowed text-slate-600",
-                                disabled: true,
+                                className: `input pr-24 ${selectedClass?.component_type === "all" ? "" : "bg-slate-50 cursor-not-allowed text-slate-600"}`,
+                                disabled: !selectedClass || selectedClass.component_type !== "all",
                                 children: [
                                   /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Select Component" }),
                                   /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "cwts", children: "CWTS" }),
@@ -41942,45 +41979,24 @@ const CreateAttendanceSession = () => {
                               }
                             ) })
                           ] }),
-                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1.5 text-xs text-slate-400", children: "Auto-detected from your faculty profile" })
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1.5 text-xs text-slate-400", children: selectedClass?.component_type === "all" ? "Choose a component for this all-components class" : "Taken from the selected class" })
                         ] }),
                         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
                           /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block text-sm font-medium text-slate-700 mb-1.5", children: [
                             "Section ",
                             /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-red-500", children: "*" })
                           ] }),
-                          sectionsLoading ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 h-10 text-sm text-slate-500", children: [
-                            /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-spinner fa-spin" }),
-                            "Loading sections…"
-                          ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-                            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                              "select",
-                              {
-                                name: "section",
-                                value: formData.section,
-                                onChange: handleChange,
-                                className: "input",
-                                required: true,
-                                disabled: sections.length === 0,
-                                children: [
-                                  /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Select Section" }),
-                                  sections.map((section) => /* @__PURE__ */ jsxRuntimeExports.jsxs("option", { value: section, children: [
-                                    "Section ",
-                                    section
-                                  ] }, section))
-                                ]
-                              }
-                            ),
-                            sections.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "mt-1.5 text-xs text-amber-600 flex items-center gap-1.5", children: [
-                              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-exclamation-triangle" }),
-                              "No sections found. Please add sections first."
-                            ] }),
-                            formData.section && /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "mt-1.5 text-xs text-emerald-600 flex items-center gap-1.5", children: [
-                              /* @__PURE__ */ jsxRuntimeExports.jsx("i", { className: "fas fa-check-circle" }),
-                              "Selected: Section ",
-                              formData.section
-                            ] })
-                          ] })
+                          /* @__PURE__ */ jsxRuntimeExports.jsx(
+                            "input",
+                            {
+                              name: "section",
+                              value: formData.section,
+                              readOnly: true,
+                              className: "input bg-slate-50 cursor-not-allowed",
+                              placeholder: "Select a class first"
+                            }
+                          ),
+                          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1.5 text-xs text-slate-400", children: "Taken from the selected class" })
                         ] }),
                         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "md:col-span-2", children: [
                           /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "block text-sm font-medium text-slate-700 mb-1.5", children: [
@@ -42157,9 +42173,9 @@ const CreateAttendanceSession = () => {
                     }
                   )
                 ] }),
-                preselectedClass && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-4 py-2.5", children: [
+                selectedClass && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-4 py-2.5", children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsx("dt", { className: "text-slate-500", children: "Class" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("dd", { className: "font-medium text-navy-900 text-right truncate", children: preselectedClass.name })
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("dd", { className: "font-medium text-navy-900 text-right truncate", children: selectedClass.name })
                 ] })
               ] }),
               /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "hidden lg:flex flex-col gap-2.5 px-5 pb-5", children: [
@@ -52191,4 +52207,4 @@ startSyncEngine();
 ReactDOM.createRoot(document.getElementById("root")).render(
   /* @__PURE__ */ jsxRuntimeExports.jsx(React.StrictMode, { children: /* @__PURE__ */ jsxRuntimeExports.jsx(App, {}) })
 );
-//# sourceMappingURL=main-BZXV1ZJj.js.map
+//# sourceMappingURL=main-D23nAI44.js.map

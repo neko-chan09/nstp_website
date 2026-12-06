@@ -1,4 +1,5 @@
 import {phtInput, phtInstant} from "../../utils/attendanceTime";
+import {attendanceClassComponent, attendanceClassSection} from "../../utils/attendanceClass";
 import ClassRecord from "../shared/ClassRecord";
 // resources/js/pages/faculty/ClassDetail.tsx
 
@@ -160,11 +161,8 @@ const FacultyClassDetail: React.FC = () => {
     }, [showNewSession, isSubmitting]);
 
     const [sessionFormData, setSessionFormData] = useState<AttendanceFormData>({
-        component: classData?.component_type || "",
-        section: classData?.name
-            ? classData.name.replace("Section ", "").replace(" - 2025", "") ||
-              ""
-            : "",
+        component: classData ? attendanceClassComponent(classData) : "",
+        section: classData ? attendanceClassSection(classData) : "",
         description: "",
         scheduled_start: "",
         scheduled_end: "",
@@ -177,18 +175,16 @@ const FacultyClassDetail: React.FC = () => {
 
     useEffect(() => {
         if (classData) {
-            const sectionName = classData.name
-                ? classData.name.replace("Section ", "").replace(" - 2025", "")
-                : "";
+            const sectionName = attendanceClassSection(classData);
             setSessionFormData((prev) => ({
                 ...prev,
-                component: classData.component_type || "",
+                component: attendanceClassComponent(classData, prev.component),
                 section: sectionName || "",
                 scheduled_start: phtInput(new Date(Date.now() + 15 * 60000).toISOString()),
                 scheduled_end: phtInput(new Date(Date.now() + 60 * 60000).toISOString()),
             }));
         }
-    }, [classData]);
+    }, [classData?.id, classData?.component_type, classData?.name]);
 
     useEffect(() => {
         if (studentsData) {
@@ -230,7 +226,13 @@ const FacultyClassDetail: React.FC = () => {
         e.preventDefault();
         if (isSubmitting) return;
         setSessionError("");
-        if (!sessionFormData.component || !sessionFormData.section) {
+        if (!classData || classData.status !== "active" || Number(classData.id) !== Number(id)) {
+            setSessionError("Select an active assigned class before scheduling attendance.");
+            return;
+        }
+        const component = attendanceClassComponent(classData, sessionFormData.component);
+        const section = attendanceClassSection(classData);
+        if (!component || !section) {
             toast.error("Component and Section are required");
             return;
         }
@@ -241,7 +243,7 @@ const FacultyClassDetail: React.FC = () => {
         if (sessionFormData.require_location && (sessionFormData.latitude == null || sessionFormData.longitude == null)) {setSessionError("Confirm the attendance location on the map first.");return;}
         setIsSubmitting(true);
         try {
-            const payload = { class_id: parseInt(id!), ...sessionFormData, scheduled_start: starts, scheduled_end: ends };
+            const payload = { ...sessionFormData, class_id: Number(classData.id), component, section, scheduled_start: starts, scheduled_end: ends };
             const created: any = await createMut.mutateAsync(payload);
             toast.success("Attendance session scheduled.");
             setShowNewSession(false);
@@ -1141,9 +1143,11 @@ const FacultyClassDetail: React.FC = () => {
                                 <select
                                     name="component"
                                     value={sessionFormData.component}
-                                    disabled
-                                    className="input bg-slate-50 cursor-not-allowed"
+                                    onChange={(event) => setSessionFormData((previous) => ({ ...previous, component: event.target.value }))}
+                                    disabled={classData.component_type !== "all"}
+                                    className={`input ${classData.component_type === "all" ? "" : "bg-slate-50 cursor-not-allowed"}`}
                                 >
+                                    <option value="">Select Component</option>
                                     <option value="cwts">CWTS</option>
                                     <option value="rotc">ROTC</option>
                                     <option value="lts">LTS</option>

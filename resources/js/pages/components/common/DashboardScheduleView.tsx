@@ -190,7 +190,7 @@ const DashboardScheduleViewInner: React.FC<DashboardScheduleViewProps> = ({
 
   // ── Fetch attendance sessions ────────────────────────────
   const { data: sessionsData, isLoading: sessionsLoading } = useQuery({
-    queryKey: ["dashboard-schedule", "sessions"],
+    queryKey: ["dashboard-schedule", "sessions", scope, user?.id],
     queryFn: () => adminApi.getAttendanceSessions(),
     staleTime: 30000,
     enabled: showSessions,
@@ -209,7 +209,7 @@ const DashboardScheduleViewInner: React.FC<DashboardScheduleViewProps> = ({
   );
 
   // ── Build normalized ScheduleItem[] ──────────────────────
-  const items: ScheduleItem[] = useMemo(() => {
+  const availableItems: ScheduleItem[] = useMemo(() => {
     const out: ScheduleItem[] = [];
 
     if (showActivities) {
@@ -252,7 +252,8 @@ const DashboardScheduleViewInner: React.FC<DashboardScheduleViewProps> = ({
       rawSessions.forEach((s: any) => {
         if (!s) return;
 
-        if (scope === "faculty" && s.faculty_id !== user?.id) return;
+        // The sessions endpoint authorizes assigned classes, including sessions
+        // created by another instructor. A profile/creator filter would hide them.
 
         const start = safeDate(s.scheduled_start || s.start_time);
         const end =
@@ -282,12 +283,6 @@ const DashboardScheduleViewInner: React.FC<DashboardScheduleViewProps> = ({
       });
     }
 
-    if (filterComponent !== "all") {
-      return out.filter(
-        (i) => i.component === filterComponent || i.component === "all",
-      );
-    }
-
     return out;
   }, [
     rawActivities,
@@ -295,10 +290,19 @@ const DashboardScheduleViewInner: React.FC<DashboardScheduleViewProps> = ({
     scope,
     user?.id,
     user?.nstp_component,
-    filterComponent,
     showActivities,
     showSessions,
   ]);
+
+  // Filter choices reflect the schedule data this account is authorized to see.
+  const componentOptions = useMemo(() => {
+    const available = new Set(availableItems.map((item) => item.component));
+    return ["cwts", "rotc", "lts"].filter((component) => available.has("all") || available.has(component));
+  }, [availableItems]);
+  const activeComponent = componentOptions.includes(filterComponent) ? filterComponent : "all";
+  const items = useMemo(() => activeComponent === "all" ? availableItems : availableItems.filter(
+    (item) => item.component === activeComponent || item.component === "all",
+  ), [availableItems, activeComponent]);
 
   // ── Group items by day ───────────────────────────────────
   const itemsByDay = useMemo(() => {
@@ -424,13 +428,13 @@ const DashboardScheduleViewInner: React.FC<DashboardScheduleViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <select
             className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white text-xs focus:outline-none focus:ring-2 focus:ring-gold-500"
-            value={filterComponent}
+            value={activeComponent}
             onChange={(e) => setFilterComponent(e.target.value)}
           >
             <option value="all">All Components</option>
-            <option value="cwts">CWTS</option>
-            <option value="rotc">ROTC</option>
-            <option value="lts">LTS</option>
+            {componentOptions.map((component) => <option key={component} value={component}>
+              {getComponentLabel(component)}
+            </option>)}
           </select>
 
           <div className="flex gap-1 bg-slate-100 p-1 rounded-lg">
